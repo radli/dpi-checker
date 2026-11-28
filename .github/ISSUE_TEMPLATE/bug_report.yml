@@ -1,0 +1,67 @@
+name: Ошибка DPI Checker
+
+description: Сайт открывается/не открывается не так, как ожидалось, или вердикт выглядит неверным
+
+labels: [bug]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо! Отчёты из приложения — лучший способ разобраться.
+        **Перед отправкой проверьте, что в отчёте нет личных данных** (IP, адреса DNS).
+
+  - type: textarea
+    id: report
+    attributes:
+      label: Отчёт из приложения
+      description: Скопируйте текстовый отчёт (кнопка «Копировать») и вставьте сюда.
+      placeholder: |
+        Сайт: example.com
+        Вердикт: DNS-подмена (уверенность 0.8)
+        Системный DNS: 93.184.216.34 TTL 60
+        DoH-эталон: 93.184.216.34 TTL 300
+        ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Что ожидалось и что получилось
+      description: Например: «сайт открывается в браузере, а приложение пишет TLS-фильтрация».
+    validations:
+      required: true
+
+  - type: input
+    id: app-version
+    attributes:
+      label: Версия приложения
+      placeholder: 0.1.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Платформа
+      options:
+        - Windows
+        - macOS
+        - Android
+        - Другая
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: ОС и версия
+      placeholder: Windows 11 23H2 / macOS 15 / Android 14
+
+  - type: textarea
+    id: network
+    attributes:
+      label: Сеть и провайдер
+      description: Тип подключения (домашний интернет, мобильная связь, VPN, корпоративная сеть) и провайдер, если это уместно.
+      placeholder: Домашний интернет, мобильный оператор X

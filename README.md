@@ -1,0 +1,327 @@
+# DPI Checker
+
+> Диагностика доступности сайта, DNS и блокировок — с вердиктом и доказательствами.
+> Windows · macOS · Android · одна кодовая база.
+
+**DPI Checker** проверяет, открывается ли сайт **из вашего канала**, и объясняет, **что именно**
+мешает: подмена DNS, фильтрация по имени домена (SNI), RST-инъекция, страница-заглушка,
+перехват TLS. Приложение ничего не публикует и ничего не проксирует — только измеряет.
+
+<details>
+<summary>English summary</summary>
+
+**DPI Checker** diagnoses site availability, DNS spoofing and DPI-based blocking from your own
+network path. It runs a DNS → TCP → TLS(SNI) → HTTP pipeline, compares the system resolver against
+public resolvers and a DoH reference, and classifies the failure (DNS hijack, SNI filtering, RST
+injection, block page, TLS interception) with concrete evidence and a confidence level.
+Built with Flutter for Windows, macOS and Android. Measurement only — not a circumvention tool.
+
+</details>
+
+---
+
+## Возможности
+
+| Модуль | Что делает |
+|---|---|
+| **Проверка сайта** | Конвейер `DNS → TCP → TLS(SNI) → HTTP` с таймингом каждой стадии: видно, на каком шаге оборвалось |
+| **DNS** | Собственный DNS-клиент (RFC 1035, UDP + автопереход на TCP по флагу TC), сравнение системного резолвера с публичными и с DoH-эталоном |
+| **DPI** | Дифференциальные SNI-пробы: настоящее имя / случайное имя / без SNI. Детект RST-инъекции, страниц-заглушек, MITM по сертификату |
+| **Отчёт** | Текстовый отчёт с доказательствами — копируется в буфер обмена одним нажатием |
+| **Языки** | Русский и английский, переключатель в шапке |
+
+### Как ставится диагноз
+
+Ключевой приём — **дифференциальные TLS-пробы**:
+
+| Наблюдение | Вывод |
+|---|---|
+| TLS с настоящим именем падает, со случайным именем (или без SNI) — проходит | Фильтрация **по имени домена** (SNI) |
+| TCP до всех адресов не отвечает, а контрольный сайт открывается | Блокировка **по IP** |
+| TCP устанавливается, затем соединение сбрасывается | **RST-инъекция** |
+| Системный DNS отдаёт `0.0.0.0` / приватный адрес / не отвечает, а DoH отдаёт нормально | **Подмена или блокировка DNS** |
+| TTL системного резолвера отличается от эталонного | Ответ пришёл из другого источника |
+| Сертификат выпущен государственным УЦ или не для того домена | **Перехват TLS (MITM)** |
+| Тело ответа — блокировочная заглушка | **Страница-заглушка** |
+
+Каждый вывод сопровождается **доказательствами** (конкретные значения, а не «что-то сломалось»)
+и уровнем уверенности.
+
+---
+
+## Требования для разработки
+
+| Компонент | Версия | Нужен для |
+|---|---|---|
+| **Flutter** | 3.50+ (stable) | всё |
+| **Dart** | 3.14+ (идёт с Flutter) | ядро и тесты |
+| **JDK** | 17+ | Android-сборка |
+| **Android SDK** | platform 35, build-tools 35 | Android-сборка |
+| **Android NDK** | 28.2.13676358 (`flutter.ndkVersion`) | Android-сборка |
+| **Xcode** | 15+ | сборка под macOS |
+| **CMake + Visual Studio 2022** | — | сборка под Windows |
+
+> Версии зафиксированы под Flutter **3.50.1** (Dart 3.14.0) — на ней собираются
+> CI-артефакты. Более новый Flutter 3.50+ тоже подходит.
+
+### Установка (macOS)
+
+```bash
+# Flutter (тянет за собой Dart SDK)
+brew install --cask flutter
+# или вручную: https://docs.flutter.dev/get-started/install/macos/macos-install
+#   → распаковать архив в ~/development/flutter
+
+# Проверить окружение
+flutter doctor -v
+
+# JDK (или используйте JBR из Android Studio)
+brew install --cask temurin@17
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+
+# Android SDK + лицензии
+sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+yes | sdkmanager --licenses
+
+# macOS-десктоп
+xcodebuild -runFirstLaunch
+sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer
+```
+
+### Установка (Windows)
+
+```powershell
+winget install --id Microsoft.VisualStudio.2022.Community -e   # + workload «Desktop development with C++»
+winget install --id Git.Git -e
+winget install --id OpenJDK.OpenJDK.17 -e
+# Flutter: choco install flutter  или распаковать архив в C:\src\flutter
+flutter doctor -v
+```
+
+### Установка (Linux)
+
+```bash
+sudo apt install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+                    libstdc++-12-dev zlib1g-dev
+git clone https://github.com/flutter/flutter.git -b stable ~/development/flutter
+export PATH="$HOME/development/flutter/bin:$PATH"
+flutter doctor -v
+```
+
+---
+
+## Быстрый старт
+
+```bash
+git clone <url-репозитория> dpi-checker
+cd dpi-checker
+
+# Ядро (чистый Dart — быстро, без Flutter)
+cd packages/dpi_core && dart pub get && dart test
+
+# Приложение
+cd ../../app && flutter pub get && flutter run
+```
+
+---
+
+## Структура репозитория
+
+```
+dpi-checker/
+├── packages/dpi_core/       # ЯДРО: чистый Dart, без Flutter
+│   ├── lib/src/dns/         #   сборка/разбор DNS-пакетов, UDP/TCP, DoH, анализ аномалий
+│   ├── lib/src/net/         #   TCP, TLS с разными SNI, HTTP-пробы
+│   ├── lib/src/dpi/         #   классификатор: наблюдения → вердикт
+│   ├── lib/src/model/       #   доменные модели
+│   └── test/                #   юнит-тесты на мок-серверах (интернет не нужен)
+├── app/                     # ПРИЛОЖЕНИЕ: Flutter (windows/macos/android)
+│   ├── lib/l10n.dart        #   строки RU/EN
+│   ├── lib/ui/              #   экраны и виджеты
+│   └── test/                #   widget-тесты
+├── .github/workflows/       # CI: тесты + сборки под 3 платформы, релиз по тегу
+├── PLAN.md                  # план проекта и принятые решения
+├── MARKET.md                # разбор рынка и конкурентов
+├── LICENSE                  # MIT
+└── CONTRIBUTING.md          # правила для контрибьюторов
+```
+
+**Почему так:** ядро не зависит от Flutter → тестируется обычным `dart test` за секунды,
+переиспользуется на всех платформах и при желании превращается в CLI без переписывания.
+
+---
+
+## Разработка
+
+```bash
+# Форматирование и статический анализ
+dart format packages/dpi_core app
+cd packages/dpi_core && dart analyze && dart test      # ядро: 21 тест
+cd app && flutter analyze && flutter test              # приложение: widget-тесты
+
+# Запуск на устройстве/эмуляторе
+flutter run
+```
+
+Правила проекта:
+
+- ядро не тянет Flutter, UI не содержит сетевой логики, сеть не знает про UI;
+- каждая находка хранит **доказательство**, а не только вывод;
+- тесты ядра работают на локальных мок-серверах — без интернета и без задержек.
+
+---
+
+## Сборка
+
+```bash
+cd app
+
+flutter build apk --release        # Android → build/app/outputs/flutter-apk/
+flutter build appbundle            # Android → AAB для Google Play
+flutter build macos --release      # macOS  → build/macos/Build/Products/Release/
+flutter build windows --release    # Windows → build/windows/x64/runner/Release/
+```
+
+Windows собирается только на Windows или в CI (`windows-latest`), macOS — на macOS или
+`macos-14`.
+
+### Подпись
+
+```bash
+# Android — keystore в переменных окружения (НЕ в репозитории)
+export ANDROID_KEYSTORE=/path/to/upload-keystore.jks
+export ANDROID_KEYSTORE_PASSWORD=…
+export ANDROID_KEY_ALIAS=upload
+export ANDROID_KEY_PASSWORD=…
+flutter build apk --release
+
+# macOS — notarization
+flutter build macos --release \
+  --codesign-identity "Developer ID Application: …" \
+  --notarization-key-profile profiles/notarization.json
+```
+
+Секреты в GitHub Actions задаются через **Settings → Secrets and variables → Actions**:
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD`, `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`,
+`P8_KEY`, `P8_KEY_ID`, `P8_KEY_ISSUER_ID`.
+
+---
+
+## Возможные проблемы (Troubleshooting)
+
+| Симптом | Причина и решение |
+|---|---|
+| `flutter: command not found` / SDK не найден | Flutter не в `PATH`. Добавьте каталог `bin` из SDK в `PATH` и перезапустите терминал |
+| `No MaterialLocalizations found` при старте | Не подключены локализации. В `app/lib/main.dart` должен быть `localizationsDelegates: GlobalMaterialLocalizations.delegates` из `material_ui` |
+| `SDK location not found` при Gradle-сборке | Создайте `app/android/local.properties` со строкой `sdk.dir=/путь/к/Android/Sdk` (файл в `.gitignore`) или задайте `ANDROID_HOME` |
+| `NDK not installed` | `sdkmanager "ndk;28.2.13676358"` (версия = `flutter.ndkVersion`) |
+| Gradle падает с `java.io.tmpdir` / `Permission denied` в `/var/folders` | Проблема прав на системный временный каталог. Задайте `TMPDIR` и `-Djava.io.tmpdir=<каталог>` в `org.gradle.jvmargs` |
+| `The settings are not yet available for build` | Конфигурационный кэш Gradle мешает в изолированном окружении: `org.gradle.configuration-cache=false` |
+| rsync: `Operation not permitted` при сборке Flutter | SDK Flutter установлен в read-only каталог — Flutter не может обновить артефакты движка. Перенесите SDK в каталог, куда можно писать, либо собирайте в CI |
+| Тесты ядра падают на таймаутах | Нужен доступ к UDP/53 на localhost. Проверьте, что не запущен другой процесс на порту тестового мок-сервера |
+
+Локальные, машинно-специфичные настройки Gradle держите **вне репозитория** —
+в `~/.gradle/gradle.properties` или в файле `GRADLE_USER_HOME/gradle.properties`.
+Так они перекрывают проектные настройки, но не попадают в коммиты.
+
+---
+
+## Публикация на GitHub (open source)
+
+### 1. Создать публичный репозиторий
+
+На GitHub: **New repository** → имя (например `dpi-checker`) → **Public** → без README
+(файл уже есть) → Create.
+
+```bash
+cd dpi-checker
+git init -b main
+git add .
+git commit -m "Initial commit: DPI/DNS checker core and Flutter app"
+git remote add origin git@github.com:<user>/dpi-checker.git
+git push -u origin main
+```
+
+### 2. Что должно быть в репозитории
+
+| Файл | Зачем |
+|---|---|
+| `README.md` | этот файл |
+| `LICENSE` | MIT — без него GitHub не покажет лицензию |
+| `CONTRIBUTING.md` | правила для контрибьюторов |
+| `SECURITY.md` | куда сообщать об уязвимостях |
+| `CODE_OF_CONDUCT.md` | правила поведения в сообществе |
+| `.github/workflows/ci.yml` | тесты и сборки на каждом PR |
+| `.github/workflows/release.yml` | релиз по тегу `v*` с артефактами |
+| `.github/ISSUE_TEMPLATE/` | шаблоны багов и предложений |
+| `.gitignore` | кэши, артефакты сборки, секреты |
+
+> `app/pubspec.lock` **коммитится** — так сборки воспроизводимы. У библиотеки
+> `packages/dpi_core/pubspec.lock` не коммитится — это её внутреннее дело.
+
+### 3. Релизы
+
+Тег → сборка → вложения в GitHub Release:
+
+```bash
+git tag -a v0.1.0 -m "MVP: проверка сайта, DNS и DPI"
+git push origin v0.1.0
+```
+
+Workflow `release.yml` соберёт APK, AAB, macOS (DMG) и Windows (ZIP) и приложит их
+к релизу с автосгенерированными release notes. Артефакты можно раздавать через
+**Releases → Assets**, без Google Play.
+
+Сборка релизных артефактов идёт **без подписи** — файлы придётся ставить с
+предупреждением SmartScreen/Gatekeeper. Для подписанных сборок добавьте в
+`release.yml` шаги с секретами из раздела «Подпись» выше.
+
+### 4. Темы, баги, вики
+
+Issues — для багов и идей; Discussions — для вопросов «как проверить, что у меня с SNI».
+Каждый баг с приложенным отчётом из приложения — отличный материал для обсуждения.
+
+### 5. Безопасность
+
+Не публикуйте личные данные: приложение ничего не сохраняет наружу, но отчёт может содержать
+ваш IP и адреса DNS — проверяйте перед отправкой.
+
+---
+
+## Ограничения
+
+- **Android**: часть проверок требует доступа к UDP/53 и TLS; часть провайдеров блокирует
+  DoH-эталон — тогда часть выводов будет менее уверенной.
+- **Сырые пакеты**: определение RST-инъекции на уровне пакетов требует прав администратора
+  (Windows) или root (macOS/Linux) и пока не реализовано; используется эвристический анализ
+  по таймингам и поведению TLS.
+- **CDN и GeoDNS**: разные адреса у одного домена — норма; приложение сравнивает наборы
+  адресов, а не отдельные IP.
+
+---
+
+## Приватность и назначение
+
+Приложение **диагностическое**: измеряет состояние вашего канала и объясняет результат.
+Это **не** инструмент обхода блокировок — обход (GoodbyeDPI, zapret, ByeDPI, VPN) — отдельная
+задача. Приложение не проксирует трафик, не публикует измерения и не хранит их на серверах.
+
+---
+
+## Участие в проекте
+
+- Пул-реквесты — [CONTRIBUTING.md](CONTRIBUTING.md)
+- Уязвимости — [SECURITY.md](SECURITY.md)
+- Поведение в сообществе — [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+
+Присылайте баги с **отчётом из приложения** — это самый полезный артефакт
+для разбора.
+
+---
+
+## Лицензия
+
+MIT — см. [LICENSE](LICENSE).
+
+Проект открыт для контрибьюторов: см. [CONTRIBUTING.md](CONTRIBUTING.md).

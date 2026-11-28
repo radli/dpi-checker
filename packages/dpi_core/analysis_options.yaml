@@ -1,0 +1,6 @@
+# Линты для чисто-Dart ядра (без Flutter).
+include: package:lints/recommended.yaml
+
+analyzer:
+  exclude:
+    - build/**

@@ -1,0 +1,19 @@
+/// dpi_core — ядро диагностики доступности сайта и блокировок.
+///
+/// Чистый Dart: не зависит от Flutter, поэтому ядро тестируется обычным
+/// `dart test` и переиспользуется на всех платформах.
+library;
+
+export 'src/dns/dns_analyzer.dart';
+export 'src/dns/dns_message.dart';
+export 'src/dns/dns_resolver.dart';
+export 'src/dns/doh_resolver.dart';
+export 'src/dns/system_resolver.dart';
+export 'src/dpi/classifier.dart';
+export 'src/model/dns_models.dart';
+export 'src/model/net_models.dart';
+export 'src/model/verdict.dart';
+export 'src/net/http_probe.dart';
+export 'src/net/tcp_probe.dart';
+export 'src/net/tls_probe.dart';
+export 'src/site_checker.dart';

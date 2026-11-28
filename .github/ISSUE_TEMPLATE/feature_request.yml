@@ -1,0 +1,35 @@
+name: Предложение
+description: Идея, новый метод проверки или улучшение
+labels: [enhancement]
+
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Что предлагаете
+      description: Опишите идею и, если знаете, как её реализовать.
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую проблему это решает
+      description: Приведите пример: «сейчас нельзя отличить RST-инъекцию от заглушки, потому что…»
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Область
+      options:
+        - DNS
+        - TCP / TLS
+        - HTTP
+        - Классификация вердикта
+        - Интерфейс / локализация
+        - Сборка / CI
+        - Другое
+    validations:
+      required: true

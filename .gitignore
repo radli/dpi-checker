@@ -1,0 +1,27 @@
+# Инструменты и кэши — не в репозиторий
+.tooling/
+.pub-cache/
+.dart_tool/
+.packages
+
+# pubspec.lock у приложения коммитим (воспроизводимость сборок),
+# у библиотеки dpi_core — нет (это её внутренний выбор версий).
+packages/dpi_core/pubspec.lock
+
+# Сборка Flutter
+build/
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/build/
+app/android/.gradle/
+app/android/local.properties
+app/ios/Flutter/ephemeral/
+app/macos/Flutter/ephemeral/
+app/windows/flutter/ephemeral/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+.DS_Store

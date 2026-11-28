@@ -1,0 +1,265 @@
+import 'package:dpi_core/dpi_core.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+
+import '../l10n.dart';
+import '../state/check_controller.dart';
+import 'result_view.dart';
+import 'stage_ladder.dart';
+
+/// Главный экран: поле адреса, кнопка проверки и результат.
+class HomePage extends StatefulWidget {
+  const HomePage({required this.onToggleLocale, super.key});
+
+  /// Переключатель языка RU/EN.
+  final VoidCallback onToggleLocale;
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  final TextEditingController _url = TextEditingController(text: 'example.com');
+  final CheckController _controller = CheckController();
+  bool _copied = false;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run() async {
+    final input = _url.text.trim();
+    if (input.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    await _controller.run(input);
+  }
+
+  Future<void> _copyReport() async {
+    final result = _controller.result;
+    if (result == null) return;
+    await Clipboard.setData(ClipboardData(text: buildReport(result)));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    Future<void>.delayed(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(s.appTitle),
+        actions: [
+          IconButton(
+            tooltip: s.isRu ? 'English' : 'Русский',
+            onPressed: widget.onToggleLocale,
+            icon: const Icon(Icons.translate),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+          children: [
+            Text(
+              s.tagline,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _url,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    textInputAction: TextInputAction.go,
+                    onSubmitted: (_) => _run(),
+                    decoration: InputDecoration(
+                      labelText: s.urlHint,
+                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(Icons.public),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                FilledButton.icon(
+                  onPressed: _controller.running ? null : _run,
+                  icon: _controller.running
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.search),
+                  label: Text(_controller.running ? s.checking : s.checkButton),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 18,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                final result = _controller.result;
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_controller.error != null)
+                      Card(
+                        color: theme.colorScheme.errorContainer,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(
+                            '${s.invalidInput}\n${_controller.error}',
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                        ),
+                      ),
+                    // Лестница этапов видна всегда: в покое — как план проверки.
+                    Card(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              s.stagesTitle,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            StageLadder(
+                              stages: result?.stages ?? const [],
+                              currentStage: _controller.currentStage,
+                              running: _controller.running,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (result != null) ...[
+                      VerdictCard(result: result),
+                      Text(
+                        s.findingsTitle,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      FindingsList(
+                        findings: result.verdict?.findings ?? const [],
+                      ),
+                      DnsAnswersCard(comparison: result.dnsComparison),
+                      TlsCard(results: result.tlsResults),
+                      HttpCard(result: result.httpResult),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.tonalIcon(
+                              onPressed: _copyReport,
+                              icon: Icon(_copied ? Icons.check : Icons.copy),
+                              label: Text(_copied ? s.copied : s.copyReport),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _run,
+                              icon: const Icon(Icons.refresh),
+                              label: Text(s.retry),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Собирает текстовый отчёт по результату проверки.
+String buildReport(SiteCheckResult result) {
+  final buffer = StringBuffer()
+    ..writeln('DPI Checker — ${result.url}')
+    ..writeln('Проверено: ${result.checkedAt.toIso8601String()}')
+    ..writeln();
+
+  final verdict = result.verdict;
+  if (verdict != null) {
+    buffer
+      ..writeln(
+          'ДИАГНОЗ: ${verdict.kind.title} (уверенность ${(verdict.confidence * 100).round()}%)')
+      ..writeln(verdict.summary)
+      ..writeln();
+    for (final f in verdict.findings) {
+      buffer.writeln('- ${f.title}');
+      if (f.detail != null) buffer.writeln('  ${f.detail}');
+      for (final e in f.evidence) {
+        buffer.writeln('  · $e');
+      }
+    }
+    buffer.writeln();
+  }
+
+  buffer.writeln('ЭТАПЫ:');
+  for (final stage in result.stages) {
+    final status = stage.ok ? 'OK' : 'СБОЙ';
+    final time = stage.duration?.inMilliseconds;
+    buffer.writeln(
+      '- ${stage.stage.label}: $status'
+      '${time != null ? ' ($time ms)' : ''}'
+      '${stage.detail != null ? ' — ${stage.detail}' : ''}',
+    );
+  }
+
+  final comparison = result.dnsComparison;
+  if (comparison != null) {
+    buffer
+      ..writeln()
+      ..writeln('DNS:');
+    for (final e in comparison.responses.entries) {
+      final addresses = e.value.uniqueAddresses;
+      buffer.writeln(
+        '- ${e.key}: '
+        '${addresses.isEmpty ? 'нет адресов' : addresses.join(', ')}'
+        '${e.value.ttl != null ? ' TTL ${e.value.ttl}' : ''}',
+      );
+    }
+  }
+
+  if (verdict != null && verdict.recommendations.isNotEmpty) {
+    buffer
+      ..writeln()
+      ..writeln('РЕКОМЕНДАЦИИ:');
+    for (final r in verdict.recommendations) {
+      buffer.writeln('- $r');
+    }
+  }
+
+  return buffer.toString();
+}
