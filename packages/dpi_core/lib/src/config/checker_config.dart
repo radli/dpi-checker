@@ -18,6 +18,7 @@ class CheckerConfig {
     this.tcpTimeout = const Duration(seconds: 6),
     this.tlsTimeout = const Duration(seconds: 8),
     this.httpTimeout = const Duration(seconds: 12),
+    this.commandTimeout = const Duration(seconds: 15),
     this.attempts = 2,
     this.concurrency = 4,
     this.cooldown = const Duration(seconds: 300),
@@ -51,6 +52,9 @@ class CheckerConfig {
   final Duration tcpTimeout;
   final Duration tlsTimeout;
   final Duration httpTimeout;
+
+  /// Таймаут выполнения системной команды при сборе доказательств.
+  final Duration commandTimeout;
 
   /// Сколько попыток на один хост.
   final int attempts;
@@ -97,6 +101,8 @@ class CheckerConfig {
       tlsTimeout: _asDuration(json['tlsTimeoutMs'], const Duration(seconds: 8)),
       httpTimeout:
           _asDuration(json['httpTimeoutMs'], const Duration(seconds: 12)),
+      commandTimeout:
+          _asDuration(json['commandTimeoutMs'], const Duration(seconds: 15)),
       attempts: _asInt(json['attempts'], 2),
       concurrency: _asInt(json['concurrency'], 4),
       cooldown: _asSeconds(json['cooldownSec'], const Duration(seconds: 300)),
@@ -121,6 +127,7 @@ class CheckerConfig {
         'tcpTimeoutMs': tcpTimeout.inMilliseconds,
         'tlsTimeoutMs': tlsTimeout.inMilliseconds,
         'httpTimeoutMs': httpTimeout.inMilliseconds,
+        'commandTimeoutMs': commandTimeout.inMilliseconds,
         'attempts': attempts,
         'concurrency': concurrency,
         'cooldownSec': cooldown.inSeconds,
@@ -152,6 +159,7 @@ class CheckerConfig {
       tcpTimeout: tcpTimeout,
       tlsTimeout: tlsTimeout,
       httpTimeout: httpTimeout,
+      commandTimeout: commandTimeout,
       attempts: attempts,
       concurrency: concurrency,
       cooldown: cooldown,

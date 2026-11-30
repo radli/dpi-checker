@@ -31,6 +31,7 @@
   "tcpTimeoutMs": 6000,
   "tlsTimeoutMs": 8000,
   "httpTimeoutMs": 12000,
+  "commandTimeoutMs": 15000,
   "attempts": 2,
   "concurrency": 4,
   "cooldownSec": 300,

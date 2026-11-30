@@ -87,6 +87,53 @@ class AppStrings {
             'not work, the results are unreliable';
   }
 
+  // ── Доказательства для провайдера ───────────────────────────────────────
+  String get evidenceTitle =>
+      isRu ? 'Данные для провайдера' : 'Data for the provider';
+  String get evidenceHint => isRu
+      ? 'Собираются фактические выводы системных утилит (ping, traceroute, '
+          'curl) и готовится текст обращения. Команды выполняются от вашего '
+          'имени — их вывод попадёт в отчёт.'
+      : 'Runs the actual system utilities (ping, traceroute, curl) and '
+          'prepares the complaint text. The commands run under your account '
+          'and their output goes into the report.';
+  String get evidenceCollect =>
+      isRu ? 'Собрать улики' : 'Collect evidence';
+  String get evidenceCollecting =>
+      isRu ? 'Собираем улики…' : 'Collecting evidence…';
+  String get evidenceNothing => isRu
+      ? 'Улик пока нет: выполните команды вручную и вставьте вывод.'
+      : 'No evidence yet: run the commands manually and paste the output.';
+  String get evidenceApplicant =>
+      isRu ? 'Ваши данные' : 'Your details';
+  String get evidenceFieldName => isRu ? 'ФИО' : 'Full name';
+  String get evidenceFieldAddress =>
+      isRu ? 'Почтовый адрес для ответа' : 'Postal address for the reply';
+  String get evidenceFieldPhone => isRu ? 'Телефон' : 'Phone';
+  String get evidenceFieldEmail => isRu ? 'E-mail' : 'E-mail';
+  String get evidenceFieldProvider =>
+      isRu ? 'Название оператора связи' : 'Internet provider';
+  String get evidenceIp => isRu ? 'Внешний адрес' : 'External address';
+  String get evidenceIpHint => isRu
+      ? 'Внешний IP, оператор и ASN — по кнопке. Сторонний сервис увидит ваш '
+          'адрес, поэтому без вашего нажатия ничего не отправляется.'
+      : 'External IP, provider and ASN — press the button. A third-party '
+          'service will see your address, so nothing is sent without your '
+          'click.';
+  String get evidenceIpButton =>
+      isRu ? 'Определить внешний адрес' : 'Detect external address';
+  String get evidenceComplaint =>
+      isRu ? 'Текст обращения' : 'Complaint text';
+  String get evidenceComplaintEmpty => isRu
+      ? 'Сначала проверьте сайт — текст появится здесь.'
+      : 'Check the site first — the text will appear here.';
+  String get evidenceMailLink =>
+      isRu ? 'Ссылка для почты' : 'Mail link';
+  String get evidenceExport =>
+      isRu ? 'Выгрузить отчёт' : 'Export report';
+  String get evidenceSaved => isRu ? 'Сохранено' : 'Saved';
+  String get copy => isRu ? 'Копировать' : 'Copy';
+
   String get resetToDefaults =>
       isRu ? 'Сбросить к значениям сборки' : 'Reset to build defaults';
 

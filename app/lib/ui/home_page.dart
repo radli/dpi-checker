@@ -6,7 +6,9 @@ import '../config/app_config.dart';
 import '../l10n.dart';
 import '../state/batch_controller.dart';
 import '../state/check_controller.dart';
+import '../state/evidence_controller.dart';
 import 'batch_view.dart';
+import 'evidence_view.dart';
 import 'result_view.dart';
 import 'settings_screen.dart';
 import 'stage_ladder.dart';
@@ -29,6 +31,7 @@ class _HomePageState extends State<HomePage> {
   /// таймауты, маркеры заглушек и правила показа рекомендаций.
   CheckController? _controller;
   BatchController? _batch;
+  EvidenceController? _evidence;
   CheckerConfig? _appliedConfig;
   bool _copied = false;
 
@@ -39,8 +42,10 @@ class _HomePageState extends State<HomePage> {
     if (_controller == null || _appliedConfig != config) {
       _controller?.dispose();
       _batch?.dispose();
+      _evidence?.dispose();
       _controller = CheckController(config: config);
       _batch = BatchController(config: config);
+      _evidence = EvidenceController(config: config);
       _appliedConfig = config;
     }
   }
@@ -50,6 +55,7 @@ class _HomePageState extends State<HomePage> {
     _url.dispose();
     _controller?.dispose();
     _batch?.dispose();
+    _evidence?.dispose();
     super.dispose();
   }
 
@@ -58,12 +64,38 @@ class _HomePageState extends State<HomePage> {
     if (input.isEmpty) return;
     FocusScope.of(context).unfocus();
     await _controller!.run(input);
+    // Результат проверки нужен разделу доказательств: из него берутся факты
+    // для текста обращения.
+    final result = _controller?.result;
+    if (result != null) _evidence?.attachResult(result);
   }
 
   /// Проверяет весь список ресурсов из конфига.
   Future<void> _runBatch() async {
     final config = ConfigScope.of(context).config;
     await _batch?.run(targets: config.targets, control: config.control);
+  }
+
+  /// Собирает улики по текущему результату проверки.
+  Future<void> _collectEvidence() async {
+    final result = _controller?.result;
+    if (result == null) return;
+    await _evidence?.collect(
+      result.host,
+      referenceAddress:
+          result.referenceAddresses.isEmpty ? null : result.referenceAddresses.first,
+    );
+  }
+
+  /// Сохраняет отчёт в файл.
+  Future<void> _saveReport(ReportFormat format) async {
+    final directory = await _evidence?.exportDirectory();
+    if (directory == null || directory.isEmpty) return;
+    final path = await _evidence?.saveReport(format, directory);
+    if (!mounted || path == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${AppStrings.of(context).evidenceSaved}: $path')),
+    );
   }
 
   Future<void> _copyReport() async {
@@ -262,6 +294,31 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ],
                   ],
+                );
+              },
+            ),
+            const SizedBox(height: 16),
+            AnimatedBuilder(
+              animation: _evidence!,
+              builder: (context, _) {
+                final result = _controller?.result;
+                if (result == null) return const SizedBox.shrink();
+
+                return EvidenceView(
+                  host: result.host,
+                  complaints: _evidence!.complaints,
+                  bundle: _evidence!.bundle,
+                  ipInfo: _evidence!.ipInfo,
+                  applicant: _evidence!.applicant,
+                  running: _evidence!.running,
+                  collectingIpInfo: _evidence!.collectingIpInfo,
+                  onCollect: _collectEvidence,
+                  onCollectIpInfo: () => _evidence!.collectIpInfo(),
+                  onApplicantChanged: _evidence!.updateApplicant,
+                  onSaveReport: _saveReport,
+                  onCopy: (text) => Clipboard.setData(
+                    ClipboardData(text: text),
+                  ),
                 );
               },
             ),
