@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:math';
 
 import '../model/net_models.dart';
+import 'certificate.dart';
 
 /// Имена, которые используем как «контроль» и как «случайное» SNI.
 const _controlHost = 'example.com';
@@ -67,6 +68,7 @@ Future<TlsResult> probeTls(
       validFrom: peer?.startValidity,
       validTo: peer?.endValidity,
       handshakeTime: sw.elapsed,
+      sanNames: peer == null ? const [] : parseSubjectAltNames(peer.der),
     );
   } on HandshakeException catch (e) {
     sw.stop();

@@ -29,7 +29,11 @@ class DpiClassifier {
     required List<TlsResult> tlsResults,
     HttpResult? httpResult,
     bool? controlReachable,
+    bool? controlResolved,
+    bool localResolutionFailed = false,
+    bool usedReferenceAddresses = false,
     String host = '',
+    String controlHost = 'example.com',
   }) {
     final findings = <Finding>[];
 
@@ -38,6 +42,15 @@ class DpiClassifier {
         dnsAnomalies.where((a) => a.kind == DnsAnomalyKind.blocked).firstOrNull;
     final sinkholeAnomaly = dnsAnomalies
         .where((a) => a.kind == DnsAnomalyKind.sinkhole)
+        .firstOrNull;
+    final localNxAnomaly = dnsAnomalies
+        .where((a) => a.kind == DnsAnomalyKind.localNxDomain)
+        .firstOrNull;
+    final referenceDown = dnsAnomalies
+        .where((a) => a.kind == DnsAnomalyKind.referenceUnavailable)
+        .firstOrNull;
+    final serverErrorAnomaly = dnsAnomalies
+        .where((a) => a.kind == DnsAnomalyKind.serverError)
         .firstOrNull;
 
     if (blockedAnomaly != null) {
@@ -64,23 +77,102 @@ class DpiClassifier {
         ),
       );
     }
-    for (final anomaly in dnsAnomalies) {
-      if (anomaly.kind == DnsAnomalyKind.blocked ||
-          anomaly.kind == DnsAnomalyKind.sinkhole) {
-        continue;
-      }
+
+    // Локальный резолвер сказал «домена нет». Само по себе это ничего не
+    // доказывает: домен может просто не существовать. Доказательством
+    // блокировки служит только то, что контрольный домен при этом резолвится.
+    if (localNxAnomaly != null && blockedAnomaly == null) {
+      final controlOk = controlResolved ?? false;
       findings.add(
         Finding(
-          kind: anomaly.kind == DnsAnomalyKind.ttlMismatch
-              ? BlockKind.dnsHijacked
-              : anomaly.kind == DnsAnomalyKind.dohBlocked
-                  ? BlockKind.dnsBlocked
-                  : BlockKind.dnsHijacked,
+          kind: controlOk ? BlockKind.dnsBlocked : BlockKind.inconclusive,
+          title: controlOk
+              ? 'Домен не резолвится, хотя контрольный — резолвится'
+              : 'Локальный DNS не находит домен',
+          detail: controlOk
+              ? 'Ваш DNS отвечает «NXDOMAIN» на «$host», а контрольный домен '
+                  '$controlHost резолвится. Значит, имя блокируют на уровне DNS.'
+              : 'Резолвер не находит «$host». Проверить, заблокирован ли домен, '
+                  'не удалось: нет ни эталонного ответа, ни работающего '
+                  'контрольного домена.',
+          evidence: [
+            ...localNxAnomaly.evidence,
+            'Контрольный домен $controlHost: '
+                '${controlOk ? 'резолвится' : 'не резолвится'}',
+          ],
+          confidence: controlOk ? 0.8 : 0.4,
+          severity:
+              controlOk ? FindingSeverity.critical : FindingSeverity.warning,
+        ),
+      );
+    }
+
+    // Резолвер не ответил вовсе — это проблема сети или с DNS, а не
+    // блокировка домена. Если даже контрольный домен не резолвится, то сломан
+    // весь DNS, и говорить о блокировке сайта нельзя.
+    if (localResolutionFailed && controlResolved == false) {
+      findings.add(
+        Finding(
+          kind: BlockKind.inconclusive,
+          title: 'Локальный DNS не отвечает',
+          detail: 'Резолвер не ответил даже на контрольный домен $controlHost. '
+              '${usedReferenceAddresses ? "Проверка шла по адресам эталонного резолвера. " : ""}'
+              'Это не блокировка проверяемого сайта, а проблема с DNS: '
+              'недоступный или сломанный резолвер, Private DNS (DoT) на '
+              'заблокированный сервер, VPN без собственного DNS.',
+          evidence: [
+            'Контрольный домен $controlHost: не резолвится',
+            if (serverErrorAnomaly != null && serverErrorAnomaly.detail != null)
+              'Ошибка резолвера: ${serverErrorAnomaly.detail}',
+          ],
+          confidence: 0.85,
+          severity: FindingSeverity.warning,
+        ),
+      );
+    }
+
+    // Эталон недоступен: сравнить не с чем. Это не блокировка домена.
+    if (referenceDown != null) {
+      findings.add(
+        Finding(
+          kind: BlockKind.inconclusive,
+          title: 'Эталонный резолвер недоступен',
+          detail: referenceDown.detail,
+          evidence: referenceDown.evidence,
+          confidence: 0.3,
+          severity: FindingSeverity.info,
+        ),
+      );
+    }
+
+    for (final anomaly in dnsAnomalies) {
+      if (anomaly.kind == DnsAnomalyKind.blocked ||
+          anomaly.kind == DnsAnomalyKind.sinkhole ||
+          anomaly.kind == DnsAnomalyKind.localNxDomain ||
+          anomaly.kind == DnsAnomalyKind.referenceUnavailable) {
+        continue;
+      }
+      // Слабые признаки (расхождение адресов, TTL, CNAME) показываем как
+      // заметки: у CDN такие различия — обычное дело, и вердикт по ним
+      // менять нельзя.
+      final weak = anomaly.kind == DnsAnomalyKind.ttlMismatch ||
+          anomaly.kind == DnsAnomalyKind.partialAnswer ||
+          anomaly.kind == DnsAnomalyKind.addressMismatch ||
+          anomaly.kind == DnsAnomalyKind.cnameSubstitution;
+      findings.add(
+        Finding(
+          kind: weak
+              ? BlockKind.none
+              : (anomaly.kind == DnsAnomalyKind.serverError
+                  ? BlockKind.inconclusive
+                  : BlockKind.dnsHijacked),
           title: anomaly.title,
           detail: anomaly.detail,
           evidence: anomaly.evidence,
           confidence: anomaly.confidence,
-          severity: FindingSeverity.warning,
+          severity: weak || anomaly.kind == DnsAnomalyKind.serverError
+              ? FindingSeverity.info
+              : FindingSeverity.warning,
         ),
       );
     }
@@ -228,7 +320,11 @@ class DpiClassifier {
     for (final tls in realTlsOk) {
       final issuer = tls.issuer ?? '';
       final isMitm = _mitmIssuers.any((m) => issuer.contains(m));
-      final nameMismatch = host.isNotEmpty && !tls.subjectMatches(host);
+      // Несовпадение имени доказываем только по subjectAltName: без него мы
+      // не знаем, какие имена вообще есть в сертификате, и обвинять некого.
+      final nameMismatch = host.isNotEmpty &&
+          tls.sanNames.isNotEmpty &&
+          !tls.subjectMatches(host);
       if (isMitm) {
         findings.add(
           Finding(
@@ -250,9 +346,11 @@ class DpiClassifier {
           Finding(
             kind: BlockKind.mitm,
             title: 'Сертификат не соответствует домену',
-            detail: 'Сертификат выдан для другого имени — это признак подмены.',
+            detail: 'В сертификате нет имени «$host», хотя рукопожатие прошло. '
+                'Похоже на подмену сертификата.',
             evidence: [
               'Subject: ${tls.subject ?? "—"}',
+              'Имена в сертификате: ${tls.sanNames.join(", ")}',
               'Ожидали имя: $host',
             ],
             confidence: 0.5,
@@ -263,8 +361,6 @@ class DpiClassifier {
     }
 
     // Итоговый вердикт — по самой «тяжёлой» находке.
-    final critical =
-        findings.where((f) => f.severity == FindingSeverity.critical).toList();
     final ordered = <BlockKind>[
       BlockKind.dnsBlocked,
       BlockKind.dnsHijacked,
@@ -274,10 +370,11 @@ class DpiClassifier {
       BlockKind.mitm,
       BlockKind.ipBlocked,
       BlockKind.tlsReset,
+      BlockKind.inconclusive,
       BlockKind.unknown,
     ];
 
-    BlockKind kind = BlockKind.none;
+    var kind = BlockKind.none;
     for (final candidate in ordered) {
       if (findings.any((f) => f.kind == candidate)) {
         kind = candidate;
@@ -285,27 +382,61 @@ class DpiClassifier {
       }
     }
 
-    final confidence = critical.isNotEmpty
-        ? critical.map((f) => f.confidence).reduce((a, b) => a > b ? a : b)
-        : (findings.isNotEmpty
-            ? findings.map((f) => f.confidence).reduce((a, b) => a > b ? a : b)
-            : 0.9);
+    // Если сайт при этом открывается, отсутствие эталона — не повод сомневаться
+    // в доступе: это замечание к полноте проверки, а не повод для тревоги.
+    final siteReachable =
+        tlsResults.any((r) => r.success) || (httpResult?.isSuccess ?? false);
+    if (kind == BlockKind.inconclusive && siteReachable) {
+      kind = BlockKind.none;
+    }
+
+    // Уверенность считаем по находкам, поддерживающим выбранный вердикт.
+    final relevant = findings.where((f) => f.kind == kind).toList();
+    final confidence = switch (kind) {
+      BlockKind.none => findings.isEmpty
+          ? 0.9
+          : (findings.every((f) => f.severity == FindingSeverity.info)
+              ? 0.7
+              : 0.5),
+      _ => relevant.isNotEmpty
+          ? relevant.map((f) => f.confidence).reduce((a, b) => a > b ? a : b)
+          : 0.3,
+    };
+
+    final dnsBroken = localResolutionFailed && controlResolved == false;
 
     return Verdict(
       kind: kind,
       confidence: confidence,
-      summary: _summarize(kind, host),
+      summary: _summarize(
+        kind,
+        host,
+        referenceAvailable: referenceAddresses.isNotEmpty,
+        controlResolved: controlResolved,
+        dnsBroken: dnsBroken,
+      ),
       findings: findings,
-      recommendations: _recommend(kind),
+      recommendations: _recommend(kind, dnsBroken: dnsBroken),
     );
   }
 
-  String _summarize(BlockKind kind, String host) {
+  String _summarize(
+    BlockKind kind,
+    String host, {
+    required bool referenceAvailable,
+    required bool? controlResolved,
+    required bool dnsBroken,
+  }) {
     switch (kind) {
       case BlockKind.none:
         return 'Доступ к $host работает, признаков блокировки не найдено.';
       case BlockKind.dnsBlocked:
-        return 'Домен не резолвится через ваш DNS, хотя по эталонному DoH-резолверу адреса есть. Блокировка на уровне DNS.';
+        if (referenceAvailable) {
+          return 'Домен не резолвится через ваш DNS, хотя по эталонному '
+              'резолверу адреса есть. Блокировка на уровне DNS.';
+        }
+        return 'Ваш DNS не находит домен, хотя контрольный домен резолвится. '
+            'Похоже на блокировку на уровне DNS.';
       case BlockKind.dnsHijacked:
         return 'Ответ DNS подменяется: адреса или TTL не совпадают с эталонными.';
       case BlockKind.sniBlocked:
@@ -320,18 +451,46 @@ class DpiClassifier {
         return 'TCP-соединение не устанавливается, хотя другие сайты открываются.';
       case BlockKind.tlsReset:
         return 'TLS-рукопожатие не завершается — соединение «тихо» сбрасывается.';
+      case BlockKind.inconclusive:
+        if (dnsBroken) {
+          return 'Резолвер не отвечает даже на контрольный домен — сломана работа '
+              'DNS, а не проверяемый сайт. Определить блокировку не удалось.';
+        }
+        if (controlResolved == true) {
+          return 'Контрольный домен резолвится, а «$host» — нет. Похоже на '
+              'блокировку, но подтвердить её без эталонного резолвера нельзя.';
+        }
+        return 'Данных недостаточно: резолвер не ответил, эталонный резолвер '
+            'недоступен. Причину определить не удалось.';
       case BlockKind.unknown:
         return 'Точную причину определить не удалось, но есть подозрения.';
     }
   }
 
-  List<String> _recommend(BlockKind kind) {
+  List<String> _recommend(BlockKind kind, {required bool dnsBroken}) {
     switch (kind) {
       case BlockKind.dnsBlocked:
       case BlockKind.dnsHijacked:
         return [
-          'Смените DNS на зашифрованный (DoH/DoT): 1.1.1.1, 8.8.8.8 или 9.9.9.9.',
+          'Смените DNS на зашифрованный (DoH/DoT): 77.88.8.8 или 195.46.39.39 '
+              '(Яндекс), 1.1.1.1, 8.8.8.8.',
           'Проверьте, не подменяет ли ответы ваш роутер или провайдер.',
+        ];
+      case BlockKind.inconclusive:
+        if (dnsBroken) {
+          return [
+            'Проверьте Private DNS (Android): если он включён, отключите его или '
+                'укажите доступный сервер (например, dns.yandex.net).',
+            'Откройте любой сайт в браузере: если он работает, а приложение — нет, '
+                'то у браузера включён собственный DoH, а системный DNS не работает.',
+            'Перезапустите сеть или VPN: нередко DNS поднимается после этого.',
+          ];
+        }
+        return [
+          'Эталонные DoH-резолверы Cloudflare и Google в некоторых странах '
+              'заблокированы — попробуйте Яндекс DNS (77.88.8.8).',
+          'Повторите проверку в другой сети: домашний интернет и мобильный '
+              'интернет ведут себя по-разному.',
         ];
       case BlockKind.sniBlocked:
         return [

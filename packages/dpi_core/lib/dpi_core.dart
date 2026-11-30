@@ -13,6 +13,7 @@ export 'src/dpi/classifier.dart';
 export 'src/model/dns_models.dart';
 export 'src/model/net_models.dart';
 export 'src/model/verdict.dart';
+export 'src/net/certificate.dart';
 export 'src/net/http_probe.dart';
 export 'src/net/tcp_probe.dart';
 export 'src/net/tls_probe.dart';

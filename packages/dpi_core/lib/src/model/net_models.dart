@@ -73,6 +73,7 @@ class TlsResult {
     this.handshakeTime,
     this.error,
     this.errorKind,
+    this.sanNames = const [],
   });
 
   final String host;
@@ -96,14 +97,36 @@ class TlsResult {
   /// Классификация ошибки: handshakeFailed / reset / timeout / certMismatch.
   final TlsErrorKind? errorKind;
 
+  /// Имена из subjectAltName — там живёт настоящее имя домена.
+  final List<String> sanNames;
+
   /// Subject содержит ожидаемое имя хоста.
+  ///
+  /// Проверяем в первую очередь subjectAltName: там живёт настоящее имя
+  /// домена. CN (`subject`) — запасной вариант: у многих сайтов он указывает
+  /// на совершенно другой домен, и опора только на CN даёт ложные срабатывания.
   bool subjectMatches(String host) {
+    final h = host.toLowerCase();
+    if (sanNames.isNotEmpty) {
+      return sanNames.any((name) => _hostEquals(name.toLowerCase(), h));
+    }
     final s = subject;
     if (s == null) return false;
     final normalized = s.toLowerCase();
-    final h = host.toLowerCase();
     return normalized.contains('cn=$h') ||
         normalized.contains('cn=*.${h.split('.').skip(1).join('.')}');
+  }
+
+  /// Сравнивает имя из сертификата с проверяемым хостом.
+  static bool _hostEquals(String fromCertificate, String host) {
+    if (fromCertificate == host) return true;
+    if (!fromCertificate.startsWith('*.')) return false;
+    // Wildcard покрывает ровно один Label: *.example.com подходит для
+    // a.example.com, но не для a.b.example.com.
+    final suffix = fromCertificate.substring(1);
+    if (!host.endsWith(suffix)) return false;
+    final left = host.substring(0, host.length - suffix.length);
+    return !left.contains('.');
   }
 }
 
@@ -198,6 +221,7 @@ class SiteCheckResult {
     this.tlsResults = const [],
     this.httpResult,
     this.controlReachable,
+    this.controlResolved,
     this.verdict,
   });
 
@@ -221,6 +245,13 @@ class SiteCheckResult {
 
   /// true — контрольный сайт доступен (значит, сеть в принципе работает).
   final bool? controlReachable;
+
+  /// true — контрольный домен резолвится локальным DNS.
+  ///
+  /// Это ключевой признак: если контрольный домен резолвится, а проверяемый —
+  /// нет, значит блокируют именно его. Если не резолвится ни один, сломана
+  /// работа DNS целиком, и о блокировке сайта говорить нельзя.
+  final bool? controlResolved;
 
   final Verdict? verdict;
 

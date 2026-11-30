@@ -1,4 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Без этого разрешения приложение не может ходить в сеть: любой DNS-запрос
+         возвращает «no address associated with hostname», а проверка доступности
+         сайта ошибочно выносит вердикт «Блокировка DNS». Разрешение нужно именно
+         в main-манифесте: debug и profile добавляют его только для разработки. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="DPI Checker"
         android:name="${applicationName}"

@@ -191,4 +191,108 @@ void main() {
       expect(verdict.kind, BlockKind.rstInjected);
     });
   });
+
+  group('Честный вердикт, когда данных нет', () {
+    test('упавший резолвер и недоступный эталон — не «Блокировка DNS»', () {
+      // Сценарий с Android: системный DNS не отвечает, DoH-эталон тоже.
+      final verdict = classifier.classify(
+        dnsAnomalies: const [
+          DnsAnomaly(
+            kind: DnsAnomalyKind.serverError,
+            title: 'Резолвер Система ответил ошибкой',
+            detail: "SocketException: Failed host lookup: 'ya.ru'",
+            confidence: 0.4,
+          ),
+          DnsAnomaly(
+            kind: DnsAnomalyKind.referenceUnavailable,
+            title: 'Эталонный резолвер недоступен',
+            detail: "Failed host lookup: 'cloudflare-dns.com'",
+            confidence: 0.3,
+          ),
+        ],
+        systemAddresses: const [],
+        referenceAddresses: const [],
+        tcpResults: const [],
+        tlsResults: const [],
+        controlReachable: false,
+        controlResolved: false,
+        localResolutionFailed: true,
+        host: 'ya.ru',
+      );
+
+      expect(verdict.kind, isNot(BlockKind.dnsBlocked));
+      expect(verdict.kind, BlockKind.inconclusive);
+      expect(verdict.summary, contains('DNS'));
+    });
+
+    test('резолвер молчит даже на контрольный домен — сломана работа DNS', () {
+      final verdict = classifier.classify(
+        dnsAnomalies: const [],
+        systemAddresses: const [],
+        referenceAddresses: const [],
+        tcpResults: const [],
+        tlsResults: const [],
+        controlResolved: false,
+        localResolutionFailed: true,
+        host: 'ya.ru',
+      );
+
+      expect(verdict.kind, BlockKind.inconclusive);
+      expect(
+        verdict.findings
+            .any((f) => f.title.contains('Локальный DNS не отвечает')),
+        isTrue,
+      );
+      expect(verdict.recommendations, isNotEmpty);
+    });
+
+    test('контрольный домен резолвится, а целевой — нет: блокировка DNS', () {
+      final verdict = classifier.classify(
+        dnsAnomalies: const [
+          DnsAnomaly(
+            kind: DnsAnomalyKind.localNxDomain,
+            title: 'Локальный DNS не находит домен',
+            confidence: 0.6,
+          ),
+        ],
+        systemAddresses: const [],
+        referenceAddresses: const [],
+        tcpResults: const [],
+        tlsResults: const [],
+        controlResolved: true,
+        host: 'ya.ru',
+      );
+
+      expect(verdict.kind, BlockKind.dnsBlocked);
+      expect(verdict.confidence, greaterThan(0.7));
+    });
+
+    test('сайт открывается, эталон недоступен — вердикт «Доступен»', () {
+      final verdict = classifier.classify(
+        dnsAnomalies: const [
+          DnsAnomaly(
+            kind: DnsAnomalyKind.referenceUnavailable,
+            title: 'Эталонный резолвер недоступен',
+            confidence: 0.3,
+          ),
+        ],
+        systemAddresses: const ['93.184.216.34'],
+        referenceAddresses: const [],
+        tcpResults: [tcp(ok: true)],
+        tlsResults: [
+          tls(
+            mode: SniMode.real,
+            success: true,
+            issuer: 'Let\'s Encrypt',
+            subject: 'CN=example.com',
+          ),
+        ],
+        controlReachable: true,
+        host: 'example.com',
+      );
+
+      expect(verdict.kind, BlockKind.none);
+      expect(verdict.isClean, isTrue);
+    });
+  });
 }

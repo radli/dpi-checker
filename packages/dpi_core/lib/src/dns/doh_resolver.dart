@@ -11,9 +11,15 @@ import 'package:http/http.dart' as http;
 import '../model/dns_models.dart';
 
 /// Провайдеры DoH, которые мы используем как эталон.
+///
+/// Все три отдают JSON в формате DNS-over-HTTPS (`application/dns-json`).
+/// Порядок важен только для выбора, чью ошибку показать: остальные пробуем
+/// параллельно. В сетях, где Cloudflare и Google заблокированы, остаётся
+/// Tencent, а если не повезло — UDP-резолверы по IP, которым имя разрешать не нужно.
 enum DohProvider {
-  google('Google', 'https://dns.google/resolve'),
-  cloudflare('Cloudflare', 'https://cloudflare-dns.com/dns-query');
+  tencent('Tencent', 'https://doh.pub/dns-query'),
+  cloudflare('Cloudflare', 'https://cloudflare-dns.com/dns-query'),
+  google('Google', 'https://dns.google/resolve');
 
   const DohProvider(this.label, this.endpoint);
 

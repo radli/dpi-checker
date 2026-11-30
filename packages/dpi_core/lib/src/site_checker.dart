@@ -1,8 +1,6 @@
 /// Оркестратор проверки сайта: DNS → TCP → TLS → HTTP → вердикт.
 library;
 
-import 'dart:async';
-
 import 'dns/dns_analyzer.dart';
 import 'dns/dns_resolver.dart';
 import 'dns/doh_resolver.dart';
@@ -21,12 +19,19 @@ class SiteCheckOptions {
     this.tcpTimeout = const Duration(seconds: 6),
     this.tlsTimeout = const Duration(seconds: 8),
     this.httpTimeout = const Duration(seconds: 12),
-    this.dohProvider = DohProvider.cloudflare,
+    this.dohProviders = const [
+      DohProvider.tencent,
+      DohProvider.cloudflare,
+      DohProvider.google,
+    ],
     this.publicResolvers = const [
-      DnsServer(host: '1.1.1.1', label: 'Cloudflare (UDP)'),
+      DnsServer(host: '77.88.8.8', label: 'Яндекс DNS (UDP)'),
+      DnsServer(host: '195.46.39.39', label: 'Яндекс DNS 2 (UDP)'),
       DnsServer(host: '8.8.8.8', label: 'Google (UDP)'),
+      DnsServer(host: '1.1.1.1', label: 'Cloudflare (UDP)'),
     ],
     this.controlUrl = 'https://example.com/',
+    this.controlDomain = 'example.com',
     this.maxAddresses = 3,
     this.probeControl = true,
   });
@@ -35,19 +40,59 @@ class SiteCheckOptions {
   final Duration tcpTimeout;
   final Duration tlsTimeout;
   final Duration httpTimeout;
-  final DohProvider dohProvider;
+
+  /// Эталонные DoH-резолверы: пробуем по очереди, годен первый ответивший.
+  ///
+  /// Яндекс стоит первым: Cloudflare и Google в ряде стран заблокированы.
+  final List<DohProvider> dohProviders;
 
   /// Публичные резолверы, ответы которых сравниваем с системным.
+  ///
+  /// Обращаемся к ним по IP, поэтому резолвинг имён не нужен — это важно,
+  /// когда системный DNS не работает вовсе.
   final List<DnsServer> publicResolvers;
 
   /// Контрольный сайт: если он открывается, а цель — нет, значит дело в цели.
   final String controlUrl;
+
+  /// Контрольный домен для DNS-проверки: если резолвится он, а цель — нет,
+  /// значит блокируют именно это имя.
+  final String controlDomain;
 
   /// Сколько адресов проверяем.
   final int maxAddresses;
 
   /// Проверять ли контрольный сайт.
   final bool probeControl;
+}
+
+/// Результат резолвинга через локальный DNS пользователя.
+class LocalResolution {
+  const LocalResolution({required this.system, required this.direct});
+
+  /// Ответ системного резолвера ОС (то же, что использует браузер).
+  final SystemResolution system;
+
+  /// Прямой ответ DNS-сервера из конфигурации системы — в нём есть rcode и TTL.
+  final DnsResponse? direct;
+
+  /// Адреса, которые удалось получить.
+  List<String> get addresses {
+    if (system.addresses.isNotEmpty) return system.addresses;
+    return direct?.uniqueAddresses ?? const <String>[];
+  }
+
+  /// Резолвер ответил «такого домена нет» — определённый отказ.
+  bool get definitiveNegative =>
+      direct != null &&
+      direct!.error == null &&
+      direct!.uniqueAddresses.isEmpty;
+
+  /// Резолвер не ответил вовсе: нет сети, закрыт порт 53, сломан Private DNS.
+  bool get failed => addresses.isEmpty && !definitiveNegative;
+
+  /// Текст ошибки резолвера, если она была.
+  String? get error => direct?.error ?? system.error;
 }
 
 /// Проверяет доступность сайта и объясняет, что мешает.
@@ -78,64 +123,62 @@ class SiteChecker {
     // ── DNS ───────────────────────────────────────────────────────────────
     onProgress?.call(ProbeStage.dns, false);
     final dnsWatch = Stopwatch()..start();
-    final system = await resolveWithSystem(host, timeout: options.dnsTimeout);
-    final doh = await _safeDoh(host);
+
+    // 1. Локальный DNS пользователя — основной сигнал: и системный резолвер
+    //    ОС, и сам DNS-сервер из конфигурации системы.
+    final local = await _resolveViaLocalDns(host);
+
+    // 2. Контрольный домен — тем же путём. Так отличаем «сломана работа DNS
+    //    целиком» от «заблокирован именно этот домен».
+    final LocalResolution? control = options.probeControl
+        ? await _resolveViaLocalDns(options.controlDomain)
+        : null;
+
+    // 3. Эталон: DoH и публичные UDP-резолверы параллельно. UDP работает даже
+    //    тогда, когда имя резолвера разрешить нечем.
+    final dohResults = await Future.wait(
+      options.dohProviders.map((p) => _safeDoh(p, host)),
+    );
+    final udpResults = await Future.wait(
+      options.publicResolvers.map((s) => _safeQuery(s, host)),
+    );
 
     final resolverResponses = <String, DnsResponse>{};
-    final localServers = system.localServers;
-
-    // Локальный резолвер опрашиваем самим клиентом — так получаем TTL и rcode.
-    String? systemKey;
-    if (localServers.isNotEmpty) {
-      final local = await _safeQuery(
-        DnsServer(
-            host: localServers.first, label: 'Локальный DNS', isSystem: true),
-        host,
-      );
-      if (local != null) {
-        resolverResponses['Система'] = local;
-        systemKey = 'Система';
-      }
-    }
-    if (systemKey == null) {
-      resolverResponses['Система'] = _synthesizeSystem(host, system);
-      systemKey = 'Система';
-    }
-
-    final publicResults = await Future.wait(
-      options.publicResolvers.map(
-        (s) => _safeQuery(s, host),
-      ),
-    );
-    for (var i = 0; i < publicResults.length; i++) {
-      final r = publicResults[i];
+    resolverResponses['Система'] = _localResponse(local, host);
+    for (var i = 0; i < udpResults.length; i++) {
+      final r = udpResults[i];
       if (r != null) {
         resolverResponses[options.publicResolvers[i].label ??
             options.publicResolvers[i].host] = r;
       }
     }
+    for (var i = 0; i < dohResults.length; i++) {
+      resolverResponses['${options.dohProviders[i].label} (DoH)'] =
+          dohResults[i];
+    }
+
+    // Эталон — тот, кто ответил: сперва DoH (его не подменить), затем UDP.
+    final reference = _pickReference(dohResults, udpResults);
 
     final comparison = analyzer.analyze(
       responses: resolverResponses,
-      reference: doh,
-      systemKey: systemKey,
+      reference: reference,
+      systemKey: 'Система',
     );
     dnsWatch.stop();
 
-    final dnsAddresses = system.addresses.isNotEmpty
-        ? system.addresses
-        : (doh?.uniqueAddresses ?? const <String>[]);
-    final blockedByDns = dnsAddresses.isEmpty;
+    // Адреса для дальнейших проб: сначала то, что дал локальный DNS.
+    final dnsAddresses = local.addresses.isNotEmpty
+        ? local.addresses
+        : (reference?.uniqueAddresses ?? const <String>[]);
 
     stages.add(
       StageResult(
         stage: ProbeStage.dns,
-        ok: !blockedByDns,
+        ok: local.addresses.isNotEmpty,
         duration: dnsWatch.elapsed,
-        detail: blockedByDns
-            ? 'Домен не резолвится'
-            : 'Адреса: ${dnsAddresses.join(', ')}',
-        error: blockedByDns ? 'NXDOMAIN или пустой ответ' : null,
+        detail: _dnsDetail(local, dnsAddresses),
+        error: _dnsError(local),
       ),
     );
 
@@ -146,7 +189,7 @@ class SiteChecker {
     final tcpWatch = Stopwatch()..start();
     final targets = dnsAddresses.take(options.maxAddresses).toList();
     final tcpResults = <TcpResult>[];
-    if (!blockedByDns) {
+    if (targets.isNotEmpty) {
       tcpResults.addAll(
         await Future.wait(
           targets.map((ip) => probeTcp(ip, port, timeout: options.tcpTimeout)),
@@ -234,11 +277,11 @@ class SiteChecker {
     // ── Контрольный сайт ─────────────────────────────────────────────────
     bool? controlReachable;
     if (options.probeControl) {
-      final control = await probeHttp(
+      final controlHttp = await probeHttp(
         options.controlUrl,
         timeout: const Duration(seconds: 8),
       );
-      controlReachable = control.statusCode != null;
+      controlReachable = controlHttp.statusCode != null;
     }
 
     // ── HTTP ──────────────────────────────────────────────────────────────
@@ -276,13 +319,18 @@ class SiteChecker {
     // ── Вердикт ───────────────────────────────────────────────────────────
     final verdict = classifier.classify(
       dnsAnomalies: comparison.anomalies,
-      systemAddresses: system.addresses,
-      referenceAddresses: doh?.uniqueAddresses ?? const [],
+      systemAddresses: local.addresses,
+      referenceAddresses: reference?.uniqueAddresses ?? const [],
       tcpResults: tcpResults,
       tlsResults: tlsResults,
       httpResult: httpResult,
       controlReachable: controlReachable,
+      controlResolved: control?.addresses.isNotEmpty,
+      localResolutionFailed: local.failed,
+      usedReferenceAddresses:
+          local.addresses.isEmpty && dnsAddresses.isNotEmpty,
       host: host,
+      controlHost: options.controlDomain,
     );
 
     return SiteCheckResult(
@@ -290,24 +338,109 @@ class SiteChecker {
       host: host,
       checkedAt: DateTime.now(),
       resolvedAddresses: targets,
-      systemAddresses: system.addresses,
-      referenceAddresses: doh?.uniqueAddresses ?? const [],
+      systemAddresses: local.addresses,
+      referenceAddresses: reference?.uniqueAddresses ?? const [],
       dnsComparison: comparison,
       stages: stages,
       tlsResults: tlsResults,
       httpResult: httpResult,
       controlReachable: controlReachable,
+      controlResolved: control?.addresses.isNotEmpty,
       verdict: verdict,
     );
   }
 
-  Future<DnsResponse?> _safeDoh(String host) async {
+  /// Резолвит имя через локальный DNS: системный резолвер ОС и, если нашли,
+  /// прямой опрос DNS-сервера из конфигурации системы.
+  Future<LocalResolution> _resolveViaLocalDns(String host) async {
+    final system = await resolveWithSystem(host, timeout: options.dnsTimeout);
+
+    DnsResponse? direct;
+    final servers = await readLocalDnsServers();
+    if (servers.isNotEmpty) {
+      direct = await _safeQuery(
+        DnsServer(
+          host: servers.first,
+          label: 'Локальный DNS',
+          isSystem: true,
+        ),
+        host,
+      );
+    }
+
+    return LocalResolution(system: system, direct: direct);
+  }
+
+  /// Собирает ответ «Система» для анализатора.
+  ///
+  /// Прямой ответ локального DNS предпочтительнее: в нём есть rcode (NXDOMAIN
+  /// или SERVFAIL) и TTL, а ответ системного резолвера ОС различает только
+  /// «есть адреса» и «не разобралось».
+  DnsResponse _localResponse(LocalResolution local, String host) {
+    final direct = local.direct;
+    if (direct != null) return direct;
+
+    return DnsResponse(
+      server: 'Система',
+      transport: DnsTransport.udp,
+      rcode: local.addresses.isEmpty ? DnsRcode.nameError : DnsRcode.noError,
+      answers: [
+        for (final a in local.addresses)
+          DnsRecord(name: host, type: DnsType.a, ttl: 0, address: a),
+      ],
+      cnameChain: const [],
+      questions: [DnsQuestion(name: host, type: DnsType.a)],
+      error: local.error,
+    );
+  }
+
+  /// Выбирает эталон: сперва DoH (его не подменить), затем UDP-резолверы.
+  ///
+  /// Если не ответил никто — отдаём первую ошибку, чтобы было видно причину.
+  DnsResponse? _pickReference(
+    List<DnsResponse?> doh,
+    List<DnsResponse?> udp,
+  ) {
+    final all = [...doh, ...udp];
+    for (final r in all) {
+      if (r != null && r.error == null && r.uniqueAddresses.isNotEmpty) {
+        return r;
+      }
+    }
+    for (final r in all) {
+      if (r != null && r.error != null) return r;
+    }
+    return null;
+  }
+
+  String _dnsDetail(LocalResolution local, List<String> fallbackAddresses) {
+    if (local.addresses.isNotEmpty) {
+      return 'Адреса: ${local.addresses.join(', ')}';
+    }
+    if (local.definitiveNegative) {
+      return 'Локальный DNS: домен не найден (NXDOMAIN)';
+    }
+    if (local.failed) {
+      return 'Резолвер не ответил: ${local.error ?? "нет связи с DNS"}';
+    }
+    if (fallbackAddresses.isNotEmpty) {
+      return 'Адреса эталона: ${fallbackAddresses.join(', ')}';
+    }
+    return 'Адреса не получены';
+  }
+
+  String? _dnsError(LocalResolution local) {
+    if (local.addresses.isNotEmpty) return null;
+    if (local.definitiveNegative) return 'NXDOMAIN';
+    return local.error;
+  }
+
+  Future<DnsResponse> _safeDoh(DohProvider provider, String host) async {
     try {
-      return await queryDoh(options.dohProvider, host,
-          timeout: options.dnsTimeout);
+      return await queryDoh(provider, host, timeout: options.dnsTimeout);
     } catch (e) {
       return DnsResponse(
-        server: '${options.dohProvider.label} (DoH)',
+        server: '${provider.label} (DoH)',
         transport: DnsTransport.doh,
         rcode: DnsRcode.serverFailure,
         answers: const [],
@@ -324,21 +457,6 @@ class SiteChecker {
     } catch (_) {
       return null;
     }
-  }
-
-  DnsResponse _synthesizeSystem(String host, SystemResolution system) {
-    return DnsResponse(
-      server: 'Система',
-      transport: DnsTransport.udp,
-      rcode: system.isEmpty ? DnsRcode.nameError : DnsRcode.noError,
-      answers: [
-        for (final a in system.addresses)
-          DnsRecord(name: host, type: DnsType.a, ttl: 0, address: a),
-      ],
-      cnameChain: const [],
-      questions: [DnsQuestion(name: host, type: DnsType.a)],
-      error: system.error,
-    );
   }
 
   Uri _parse(String input) {

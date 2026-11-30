@@ -20,6 +20,7 @@ class VerdictCard extends StatelessWidget {
     final color = switch (verdict.kind) {
       BlockKind.none => const Color(0xFF2E7D32),
       BlockKind.unknown => const Color(0xFFF9A825),
+      BlockKind.inconclusive => const Color(0xFFF9A825),
       _ => const Color(0xFFC62828),
     };
 
@@ -33,9 +34,11 @@ class VerdictCard extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  verdict.kind == BlockKind.none
-                      ? Icons.verified_outlined
-                      : Icons.report_gmailerrorred_outlined,
+                  switch (verdict.kind) {
+                    BlockKind.none => Icons.verified_outlined,
+                    BlockKind.inconclusive => Icons.help_outline,
+                    _ => Icons.report_gmailerrorred_outlined,
+                  },
                   color: color,
                   size: 28,
                 ),

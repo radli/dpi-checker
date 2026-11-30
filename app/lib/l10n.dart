@@ -92,6 +92,8 @@ class AppStrings {
         return isRu ? 'Перехват TLS' : 'TLS interception';
       case 'tls_reset':
         return isRu ? 'Сброс TLS' : 'TLS reset';
+      case 'inconclusive':
+        return isRu ? 'Не удалось определить' : 'Could not determine';
       case 'unknown':
         return isRu ? 'Не определено' : 'Undetermined';
       default:

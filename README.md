@@ -223,6 +223,8 @@ flutter build macos --release \
 | CI: джоба macOS отменяется сразу, без логов | Образ раннера выведен из эксплуатации (`macos-14`/Sonoma — с ноября 2026). Укажите живой образ: `macos-15` |
 | CI: `sdkmanager: command not found` | `sdkmanager` не в `PATH` раннера. Ставить NDK вручную не нужно: `flutter.ndkVersion` подтягивает сам AGP (`android.builder.sdkDownload=true`) |
 | CI: `Compress-Archive` падает при упаковке | Не создан каталог назначения. Перед `Compress-Archive` выполните `New-Item -ItemType Directory -Force` |
+| Приложение на Android пишет «Блокировка DNS», хотя сайт открывается | Проверьте, что в `app/android/app/src/main/AndroidManifest.xml` есть `<uses-permission android:name="android.permission.INTERNET"/>`: без него release-сборка вообще не ходит в сеть, а любой DNS-запрос выглядит как «домен не резолвится». Flutter добавляет разрешение только в debug- и profile-манифесты |
+| «Не удалось определить»: локальный DNS не отвечает | На Android проверьте Private DNS (DoT): если включён и указывает на заблокированный сервер, резолвинг не работает вообще. Также проверьте VPN — ему нужен собственный DNS |
 
 Локальные, машинно-специфичные настройки Gradle держите **вне репозитория** —
 в `~/.gradle/gradle.properties` или в файле `GRADLE_USER_HOME/gradle.properties`.

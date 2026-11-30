@@ -16,28 +16,53 @@ class DnsAnalyzer {
     final anomalies = <DnsAnomaly>[];
 
     final referenceAddresses = reference?.uniqueAddresses ?? const <String>[];
+    final referenceAvailable = reference != null && reference.error == null;
     final system = systemKey == null ? null : responses[systemKey];
 
-    // 1. Системный резолвер не ответил, а эталон ответил — домен заблокирован на уровне DNS.
-    if (system != null && reference != null) {
-      if (system.isEmpty && referenceAddresses.isNotEmpty) {
-        anomalies.add(
-          DnsAnomaly(
-            kind: DnsAnomalyKind.blocked,
-            title: 'DNS-блокировка: системный резолвер не отдал адрес',
-            detail:
-                'Системный резолвер вернул ${system.rcode == DnsRcode.nameError ? 'NXDOMAIN' : 'пустой ответ'}, '
-                'а эталонный DoH-резолвер отдал ${referenceAddresses.length} адр.',
-            evidence: [
-              'Система: ${_describe(system)}',
-              'Эталон (DoH): ${referenceAddresses.join(', ')}',
-            ],
-            confidence: 0.9,
-          ),
-        );
-      }
+    // Резолвер ответил, но сказал «такого домена нет» — это определённый отказ.
+    // Отличаем его от «резолвер не ответил вовсе»: второе — проблема сети, а не
+    // признак блокировки домена.
+    final systemDefinitiveNegative =
+        system != null && system.error == null && system.isEmpty;
 
-      // 2. В ответе системного резолвера — адрес-заглушка.
+    // 1. Локальный резолвер не находит домен.
+    if (systemDefinitiveNegative) {
+      anomalies.add(
+        DnsAnomaly(
+          kind: DnsAnomalyKind.localNxDomain,
+          title: 'Локальный DNS не находит домен',
+          detail: system.isNxDomain
+              ? 'Резолвер ответил NXDOMAIN — в его зоне такого имени нет.'
+              : 'Резолвер ответил без адресов (rcode ${DnsRcode.name(system.rcode)}).',
+          evidence: ['Система: ${_describe(system)}'],
+          confidence: 0.6,
+        ),
+      );
+    }
+
+    // 2. Системный резолвер не ответил, а эталон ответил — домен заблокирован
+    //    на уровне DNS. Обязательное условие: локальный резолвер именно ответил
+    //    «нет», а не упал с сетевой ошибкой.
+    if (systemDefinitiveNegative && referenceAddresses.isNotEmpty) {
+      anomalies.add(
+        DnsAnomaly(
+          kind: DnsAnomalyKind.blocked,
+          title: 'DNS-блокировка: локальный резолвер не отдал адрес',
+          detail:
+              'Системный резолвер вернул ${system.isNxDomain ? 'NXDOMAIN' : 'пустой ответ'}, '
+              'а эталонный резолвер отдал ${referenceAddresses.length} адр.',
+          evidence: [
+            'Система: ${_describe(system)}',
+            'Эталон: ${referenceAddresses.join(', ')}',
+          ],
+          confidence: 0.9,
+        ),
+      );
+    }
+
+    // 3. Сравнение локального ответа с эталоном.
+    if (system != null && reference != null) {
+      // 3.1. В ответе системного резолвера — адрес-заглушка.
       for (final a in system.uniqueAddresses) {
         if (isSinkhole(a)) {
           anomalies.add(
@@ -73,10 +98,11 @@ class DnsAnalyzer {
           anomalies.add(
             DnsAnomaly(
               kind: DnsAnomalyKind.partialAnswer,
-              title: 'Частичная подмена ответа DNS',
+              title: 'В ответе локального DNS меньше адресов, чем в эталонном',
               detail:
-                  'В ответе системного резолвера не хватает ${missing.length} из '
-                  '${referenceAddresses.length} настоящих адресов.',
+                  'Не хватает ${missing.length} из ${referenceAddresses.length} '
+                  'эталонных адресов. Такое бывает и без подмены: CDN отдаёт '
+                  'разные наборы адресов разным резолверам.',
               evidence: [
                 'Не хватает: ${missing.join(', ')}',
                 'Система: ${systemAddresses.join(', ')}',
@@ -88,12 +114,13 @@ class DnsAnalyzer {
           anomalies.add(
             DnsAnomaly(
               kind: DnsAnomalyKind.addressMismatch,
-              title: 'Ответ DNS не совпадает с эталоном',
+              title: 'Набор адресов отличается от эталонного',
               detail:
-                  'Системный резолвер отдал адреса, которых нет в эталонном ответе.',
+                  'Локальный резолвер отдал адреса, которых нет в эталонном '
+                  'ответе. Обычно это работа CDN, а не подмена.',
               evidence: [
                 'Лишние: ${extra.join(', ')}',
-                'Эталон (DoH): ${referenceAddresses.join(', ')}',
+                'Эталон: ${referenceAddresses.join(', ')}',
               ],
               confidence: 0.5,
             ),
@@ -112,13 +139,14 @@ class DnsAnalyzer {
           anomalies.add(
             DnsAnomaly(
               kind: DnsAnomalyKind.ttlMismatch,
-              title: 'TTL не совпадает с эталонным',
+              title: 'TTL локального DNS отличается от эталонного',
               detail:
-                  'Системный резолвер: TTL $systemTtl, эталон: TTL $referenceTtl. '
-                  'Разный TTL — признак ответа из другого источника.',
+                  'Локальный резолвер: TTL $systemTtl, эталон: TTL $referenceTtl. '
+                  'У разных резолверов TTL свои (это нормально), поэтому само по '
+                  'себе расхождение ничего не доказывает.',
               evidence: [
                 'Система: TTL $systemTtl',
-                'Эталон (DoH): TTL $referenceTtl',
+                'Эталон: TTL $referenceTtl',
               ],
               confidence: 0.45,
             ),
@@ -135,12 +163,13 @@ class DnsAnalyzer {
         anomalies.add(
           DnsAnomaly(
             kind: DnsAnomalyKind.cnameSubstitution,
-            title: 'CNAME-цепочка подменена',
-            detail: 'Системный резолвер: ${systemChain.join(' → ')}. '
-                'Эталон: ${referenceChain.join(' → ')}.',
+            title: 'CNAME-цепочка отличается от эталонной',
+            detail: 'Локальный резолвер: ${systemChain.join(' → ')}. '
+                'Эталон: ${referenceChain.join(' → ')}. Различаться могут и '
+                'честные CDN-цепочки — смотрите в связке с остальными признаками.',
             evidence: [
               'Система: ${systemChain.join(' → ')}',
-              'Эталон (DoH): ${referenceChain.join(' → ')}',
+              'Эталон: ${referenceChain.join(' → ')}',
             ],
             confidence: 0.55,
           ),
@@ -148,31 +177,35 @@ class DnsAnalyzer {
       }
     }
 
-    // 6. Ошибки самих резолверов.
-    for (final entry in responses.entries) {
-      final r = entry.value;
-      if (r.error != null ||
-          (r.rcode != DnsRcode.noError && r.rcode != DnsRcode.nameError)) {
-        anomalies.add(
-          DnsAnomaly(
-            kind: DnsAnomalyKind.serverError,
-            title: 'Резолвер ${entry.key} ответил ошибкой',
-            detail: r.error ?? DnsRcode.name(r.rcode),
-            confidence: 0.4,
-          ),
-        );
-      }
-    }
-
-    // 7. DoH недоступен — возможно, фильтруют зашифрованный DNS.
-    if (reference != null && reference.error != null) {
+    // 6. Ошибка локального резолвера. Смотрим только на него: ошибки
+    //    публичных резолверов — это фон, а не повод сомневаться в доступе.
+    if (system != null &&
+        (system.error != null ||
+            (system.rcode != DnsRcode.noError &&
+                system.rcode != DnsRcode.nameError))) {
       anomalies.add(
         DnsAnomaly(
-          kind: DnsAnomalyKind.dohBlocked,
-          title: 'DNS-over-HTTPS недоступен',
-          detail: 'Эталонный резолвер не ответил: ${reference.error}. '
-              'Частые причины: фильтрация DoH, блокировка IP провайдера DoH, проблемы с сетью.',
-          confidence: 0.35,
+          kind: DnsAnomalyKind.serverError,
+          title: 'Резолвер ${system.server} ответил ошибкой',
+          detail: system.error ?? DnsRcode.name(system.rcode),
+          confidence: 0.4,
+        ),
+      );
+    }
+
+    // 7. Эталон недоступен — эталонный DoH-резолвер заблокирован в стране
+    //    или до него нет сети. Это не признак блокировки проверяемого домена.
+    if (!referenceAvailable) {
+      anomalies.add(
+        DnsAnomaly(
+          kind: DnsAnomalyKind.referenceUnavailable,
+          title: 'Эталонный резолвер недоступен',
+          detail: reference?.error != null
+              ? 'Эталонный резолвер не ответил: ${reference!.error}. '
+                  'Частые причины: фильтрация DoH, блокировка IP провайдера DoH, '
+                  'проблемы с сетью. Сравнить ответ с эталоном не удалось.'
+              : 'Эталонный резолвер недоступен, сравнить ответ с эталоном не удалось.',
+          confidence: 0.3,
         ),
       );
     }
@@ -216,9 +249,9 @@ class DnsAnalyzer {
   }
 
   String _describe(DnsResponse r) {
+    if (r.error != null) return r.error!;
     if (r.addresses.isNotEmpty) return r.addresses.join(', ');
     if (r.isNxDomain) return 'NXDOMAIN';
-    if (r.error != null) return r.error!;
     return 'пустой ответ (rcode ${DnsRcode.name(r.rcode)})';
   }
 }
