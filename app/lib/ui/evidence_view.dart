@@ -13,6 +13,7 @@ class EvidenceView extends StatefulWidget {
     required this.applicant,
     required this.running,
     required this.collectingIpInfo,
+    required this.unavailableHosts,
     required this.onCollect,
     required this.onCollectIpInfo,
     required this.onApplicantChanged,
@@ -41,6 +42,12 @@ class EvidenceView extends StatefulWidget {
 
   /// Идёт ли сбор сведений о подключении.
   final bool collectingIpInfo;
+
+  /// Домены, которые не открылись при проверке списка.
+  ///
+  /// Улики снимаются по одному хосту, но в обращении перечисляются все
+  /// недоступные домены.
+  final List<UnavailableHost> unavailableHosts;
 
   /// Запустить сбор улик.
   final VoidCallback onCollect;
@@ -135,6 +142,21 @@ class _EvidenceViewState extends State<EvidenceView> {
               s.evidenceHint,
               style: theme.textTheme.bodySmall,
             ),
+            const SizedBox(height: 8),
+            Text(
+              '${s.evidenceHost}: ${widget.host}',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            Text(
+              s.evidenceOneHost,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _UnavailableHostsList(hosts: widget.unavailableHosts),
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: widget.running ? null : widget.onCollect,
@@ -258,6 +280,47 @@ class _EvidenceViewState extends State<EvidenceView> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Список доменов, которые не открылись при проверке.
+class _UnavailableHostsList extends StatelessWidget {
+  const _UnavailableHostsList({required this.hosts});
+
+  final List<UnavailableHost> hosts;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final theme = Theme.of(context);
+
+    if (hosts.isEmpty) {
+      return Text(s.unavailableHostsEmpty, style: theme.textTheme.bodySmall);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${s.unavailableHosts}: ${hosts.length}',
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 4),
+        for (final host in hosts)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              '• ${host.host} — ${host.reason}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontFamily: 'monospace',
+                color: const Color(0xFFC62828),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

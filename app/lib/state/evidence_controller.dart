@@ -25,6 +25,12 @@ class EvidenceController extends ChangeNotifier {
   /// Собранные улики.
   EvidenceBundle? bundle;
 
+  /// Домены, которые не открылись при проверке списка.
+  ///
+  /// Технические улики снимаются по одному хосту, а в обращении перечисляются
+  /// все недоступные домены — список хранится здесь.
+  List<UnavailableHost> unavailableHosts = const [];
+
   /// Сведения о подключении — если их собрали.
   IpInfo? ipInfo;
 
@@ -117,14 +123,27 @@ class EvidenceController extends ChangeNotifier {
       applicant: applicant,
       evidence: bundle,
       ipInfo: ipInfo,
+      unavailableHosts: unavailableHosts,
     );
   }
 
   SiteCheckResult? _lastResult;
 
   /// Запоминает результат проверки, к которому относятся улики.
+  ///
+  /// При смене хоста старые улики не подходят: они сняты по другому домену.
   void attachResult(SiteCheckResult result) {
+    final changed =
+        _lastResult?.host.toLowerCase() != result.host.toLowerCase();
     _lastResult = result;
+    if (changed) bundle = null;
+    _rebuildComplaints();
+    notifyListeners();
+  }
+
+  /// Запоминает домены, которые не открылись при проверке списка.
+  void attachUnavailableHosts(List<UnavailableHost> hosts) {
+    unavailableHosts = hosts;
     _rebuildComplaints();
     notifyListeners();
   }
@@ -141,6 +160,7 @@ class EvidenceController extends ChangeNotifier {
       result,
       evidence: bundle,
       ipInfo: ipInfo,
+      unavailableHosts: unavailableHosts,
     );
   }
 

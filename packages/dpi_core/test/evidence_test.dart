@@ -264,6 +264,81 @@ void main() {
         expect(texts[target], contains(target.title));
       }
     });
+
+    test('для одного домена текст прежний: ресурс и обращение к нему', () {
+      final text = builder.build(
+        result: buildResult(),
+        target: ComplaintTarget.cmuSsoP,
+        unavailableHosts: const [
+          UnavailableHost(
+              host: 'example.org', reason: 'Фильтрация по SNI (85%)'),
+        ],
+      );
+
+      expect(text, contains('Ресурс: example.org'));
+      expect(text, contains('При обращении к домену example.org'));
+      expect(text, isNot(contains('Ресурсы:')));
+    });
+
+    test('несколько недоступных доменов перечисляются в обращении', () {
+      final text = builder.build(
+        result: buildResult(),
+        target: ComplaintTarget.cmuSsoP,
+        unavailableHosts: const [
+          UnavailableHost(
+              host: 'example.org', reason: 'Фильтрация по SNI (85%)'),
+          UnavailableHost(
+              host: 'blocked.ru', reason: 'Страница-заглушка РКН (90%)'),
+          UnavailableHost(host: 'quiet.ru', reason: 'Не отвечает'),
+        ],
+      );
+
+      expect(text, contains('Ресурсы: example.org, blocked.ru, quiet.ru'));
+      expect(text, contains('- example.org — Фильтрация по SNI (85%)'));
+      expect(text, contains('- blocked.ru — Страница-заглушка РКН (90%)'));
+      expect(text, contains('- quiet.ru — Не отвечает'));
+    });
+
+    test('подробности проверки относятся к одному домену', () {
+      final text = builder.build(
+        result: buildResult(
+          systemAddresses: const ['10.0.0.1'],
+          referenceAddresses: const ['93.184.216.34'],
+        ),
+        target: ComplaintTarget.cmuSsoP,
+        unavailableHosts: const [
+          UnavailableHost(
+              host: 'example.org', reason: 'Фильтрация по SNI (85%)'),
+          UnavailableHost(
+              host: 'blocked.ru', reason: 'Страница-заглушка РКН (90%)'),
+        ],
+      );
+
+      expect(
+        text,
+        contains(
+            'Подробные результаты проверки приведены по домену example.org'),
+      );
+      // DNS-адреса относятся только к основному домену.
+      expect(text, contains('10.0.0.1'));
+      expect(text, contains('93.184.216.34'));
+    });
+
+    test('тексты под всех адресатов получают список доменов', () {
+      final texts = const ComplaintSetBuilder().buildAll(
+        result: buildResult(),
+        unavailableHosts: const [
+          UnavailableHost(
+              host: 'example.org', reason: 'Фильтрация по SNI (85%)'),
+          UnavailableHost(
+              host: 'blocked.ru', reason: 'Страница-заглушка РКН (90%)'),
+        ],
+      );
+
+      for (final target in ComplaintTarget.values) {
+        expect(texts[target], contains('blocked.ru'));
+      }
+    });
   });
 
   group('Экспорт отчётов', () {
@@ -295,6 +370,25 @@ void main() {
 
       expect(json, contains('"kind": "sni_blocked"'));
       expect(json, contains('"title": "Фильтрация по имени домена (SNI)"'));
+    });
+
+    test('отчёт перечисляет недоступные домены', () {
+      const hosts = [
+        UnavailableHost(host: 'example.org', reason: 'Фильтрация по SNI (85%)'),
+        UnavailableHost(
+            host: 'blocked.ru', reason: 'Страница-заглушка РКН (90%)'),
+      ];
+
+      final text = exporter.toText(buildResult(), unavailableHosts: hosts);
+      final md = exporter.toMarkdown(buildResult(), unavailableHosts: hosts);
+      final json = exporter.toJson(buildResult(), unavailableHosts: hosts);
+
+      expect(text, contains('НЕДОСТУПНЫЕ РЕСУРСЫ'));
+      expect(text, contains('- blocked.ru — Страница-заглушка РКН (90%)'));
+      expect(md, contains('## Недоступные ресурсы'));
+      expect(md, contains('**blocked.ru** — Страница-заглушка РКН (90%)'));
+      expect(json, contains('"unavailableHosts"'));
+      expect(json, contains('"host": "blocked.ru"'));
     });
 
     test('выбирается формат по запросу', () {

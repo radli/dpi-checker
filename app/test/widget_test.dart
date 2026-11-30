@@ -19,25 +19,31 @@ void main() {
     expect(exception, isNull, reason: 'исключение при отрисовке: $exception');
   }
 
-  testWidgets('показывает поле ввода и кнопку проверки', (tester) async {
+  testWidgets('отдельного поля ввода нет: адреса берутся из списка',
+      (tester) async {
     await pumpApp(tester);
 
     expect(find.text('DPI Checker'), findsOneWidget);
-    expect(find.byType(TextField), findsOneWidget);
-    expect(find.text('Проверить'), findsOneWidget);
+    expect(
+      find.byType(TextField),
+      findsNothing,
+      reason: 'свой домен добавляется в список, отдельного поля быть не должно',
+    );
+    expect(find.text('Проверить список'), findsOneWidget);
+    expect(find.text('Настроить списки'), findsOneWidget);
   });
 
   testWidgets('переключатель языка меняет подписи RU → EN', (tester) async {
     await pumpApp(tester);
 
-    expect(find.text('Проверить'), findsOneWidget);
+    expect(find.text('Проверить список'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.translate));
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Check'), findsOneWidget);
-    expect(find.text('Проверить'), findsNothing);
+    expect(find.text('Check list'), findsOneWidget);
+    expect(find.text('Проверить список'), findsNothing);
   });
 
   testWidgets('лестница этапов видна сразу', (tester) async {
@@ -79,7 +85,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Настройки'), findsOneWidget);
-      expect(find.text('a.ru\nb.ru'), findsOneWidget);
+      expect(find.text('a.ru'), findsOneWidget);
+      expect(find.text('b.ru'), findsOneWidget);
       expect(
         find.textContaining('задаются конфигом сборки'),
         findsOneWidget,
@@ -92,6 +99,36 @@ void main() {
       await pumpApp(tester);
 
       expect(find.text('Проверить список'), findsOneWidget);
+    });
+
+    testWidgets('в списке можно добавить и удалить домен', (tester) async {
+      await tester.pumpWidget(
+        const DpiCheckerApp(
+          config: CheckerConfig(targets: ['a.ru'], control: ['ya.ru']),
+        ),
+      );
+
+      await tester.tap(find.text('Настроить списки'));
+      await tester.pumpAndSettle();
+
+      // Добавляем свой домен в список проверяемых.
+      await tester.tap(find.text('Добавить домен').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(1), 'new.ru');
+      await tester.tap(find.text('Сохранить'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Проверяемые домены: 2 домена'), findsOneWidget);
+
+      // Удаляем домен из списка.
+      await tester.tap(find.text('Настроить списки'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.close).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Сохранить'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Проверяемые домены: 1 домен'), findsOneWidget);
     });
 
     testWidgets('сводка показывает счётчики и проблемные хосты',
@@ -136,6 +173,39 @@ void main() {
       expect(find.text('1 заблокировано'), findsOneWidget);
       expect(find.text('blocked.ru'), findsOneWidget);
       expect(find.textContaining('сеть работает'), findsOneWidget);
+    });
+
+    testWidgets('домен в списке выбирается для подробностей', (tester) async {
+      final result = BatchCheckResult(
+        items: const [
+          BatchItem(host: 'ok.ru', status: BatchStatus.available),
+          BatchItem(host: 'blocked.ru', status: BatchStatus.blocked),
+        ],
+        control: const [],
+        summary: const BatchSummary(total: 2, available: 1, blocked: 1),
+        startedAt: DateTime(2026),
+        finishedAt: DateTime(2026),
+      );
+      String? selected;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StringsScope(
+            strings: const AppStrings(Locale('ru')),
+            child: Scaffold(
+              body: BatchResultView(
+                result: result,
+                onSelect: (host) => selected = host,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('blocked.ru'));
+      await tester.pumpAndSettle();
+
+      expect(selected, 'blocked.ru');
     });
 
     testWidgets('изменённый список применяется', (tester) async {
@@ -196,6 +266,12 @@ void main() {
                     applicant: const ApplicantDetails(),
                     running: false,
                     collectingIpInfo: false,
+                    unavailableHosts: const [
+                      UnavailableHost(
+                        host: 'blocked.ru',
+                        reason: 'Фильтрация по SNI (90%)',
+                      ),
+                    ],
                     onCollect: () {},
                     onCollectIpInfo: () {},
                     onApplicantChanged: (_) {},
@@ -213,6 +289,14 @@ void main() {
       expect(find.text('Собрать улики'), findsOneWidget);
       expect(find.text('ping (4 пакета)'), findsOneWidget);
       expect(find.textContaining('0% packet loss'), findsOneWidget);
+
+      // Домен, по которому снимаются улики, и список недоступных доменов.
+      expect(find.text('Домен для улик: example.org'), findsOneWidget);
+      expect(find.text('Недоступные домены: 1'), findsOneWidget);
+      expect(
+        find.textContaining('blocked.ru — Фильтрация по SNI (90%)'),
+        findsOneWidget,
+      );
 
       // Адресаты обращения и кнопки выгрузки отчёта.
       expect(find.text('ЦМУ ССОП'), findsOneWidget);

@@ -9,11 +9,14 @@ import '../state/check_controller.dart';
 import '../state/evidence_controller.dart';
 import 'batch_view.dart';
 import 'evidence_view.dart';
-import 'result_view.dart';
+import 'host_detail.dart';
 import 'settings_screen.dart';
 import 'stage_ladder.dart';
 
-/// Главный экран: поле адреса, кнопка проверки и результат.
+/// Главный экран: список проверяемых доменов, сводка и результаты.
+///
+/// Отдельного поля для адреса нет: проверяются домены из списка, а свой
+/// ресурс пользователь добавляет в этот же список.
 class HomePage extends StatefulWidget {
   const HomePage({required this.onToggleLocale, super.key});
 
@@ -25,8 +28,6 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final TextEditingController _url = TextEditingController(text: 'example.com');
-
   /// Контроллер пересоздаётся, если изменился конфиг: в него попадают
   /// таймауты, маркеры заглушек и правила показа рекомендаций.
   CheckController? _controller;
@@ -34,6 +35,9 @@ class _HomePageState extends State<HomePage> {
   EvidenceController? _evidence;
   CheckerConfig? _appliedConfig;
   bool _copied = false;
+
+  /// Хост, выбранный из списка: по нему показываются подробности и улики.
+  String? _selectedHost;
 
   @override
   void didChangeDependencies() {
@@ -47,38 +51,92 @@ class _HomePageState extends State<HomePage> {
       _batch = BatchController(config: config);
       _evidence = EvidenceController(config: config);
       _appliedConfig = config;
+      _selectedHost = null;
     }
   }
 
   @override
   void dispose() {
-    _url.dispose();
     _controller?.dispose();
     _batch?.dispose();
     _evidence?.dispose();
     super.dispose();
   }
 
-  Future<void> _run() async {
-    final input = _url.text.trim();
-    if (input.isEmpty) return;
-    FocusScope.of(context).unfocus();
-    await _controller!.run(input);
-    // Результат проверки нужен разделу доказательств: из него берутся факты
-    // для текста обращения.
-    final result = _controller?.result;
-    if (result != null) _evidence?.attachResult(result);
-  }
-
   /// Проверяет весь список ресурсов из конфига.
   Future<void> _runBatch() async {
     final config = ConfigScope.of(context).config;
     await _batch?.run(targets: config.targets, control: config.control);
+    if (!mounted) return;
+
+    final result = _batch?.result;
+    if (result == null) return;
+
+    // Список недоступных доменов уходит в текст обращения.
+    _evidence?.attachUnavailableHosts(_unavailableHosts(result));
+
+    // Сначала показываем проблемный домен: с него чаще всего и начинают.
+    final picked = _pickHost(result);
+    if (picked != null) _select(picked);
   }
 
-  /// Собирает улики по текущему результату проверки.
-  Future<void> _collectEvidence() async {
+  /// Хост, который стоит показать сразу: проблемный, а если таких нет —
+  /// первый из списка.
+  String? _pickHost(BatchCheckResult result) {
+    final problems = result.problems;
+    if (problems.isNotEmpty) return problems.first.host;
+    if (result.items.isNotEmpty) return result.items.first.host;
+    return null;
+  }
+
+  /// Выбирает хост из списка: по нему показываются подробности и улики.
+  void _select(String host) {
+    setState(() {
+      _selectedHost = host;
+      _copied = false;
+    });
+    final result = _resultFor(host);
+    if (result != null) _evidence?.attachResult(result);
+  }
+
+  /// Результат проверки хоста: свежая перепроверка важнее результата из
+  /// пакетного прогона — она показывает, что изменилось с момента списка.
+  SiteCheckResult? _resultFor(String host) {
+    final fresh = _controller?.result;
+    if (fresh != null && _sameHost(fresh.host, host)) return fresh;
+
+    final batch = _batch?.result;
+    if (batch == null) return null;
+    for (final item in [...batch.items, ...batch.control]) {
+      if (_sameHost(item.host, host)) return item.result;
+    }
+    return null;
+  }
+
+  /// Результат по выбранному хосту.
+  SiteCheckResult? get _selectedResult {
+    final host = _selectedHost;
+    if (host == null) return null;
+    return _resultFor(host);
+  }
+
+  /// Перепроверяет выбранный хост: адреса берутся из списка, но иногда
+  /// нужно посмотреть, что изменилось с момента прогона.
+  Future<void> _recheckSelected() async {
+    final host = _selectedHost;
+    if (host == null) return;
+    FocusScope.of(context).unfocus();
+    await _controller!.run(host);
+    if (!mounted) return;
     final result = _controller?.result;
+    if (result != null) _evidence?.attachResult(result);
+  }
+
+  /// Собирает улики по выбранному хосту.
+  ///
+  /// Технические улики снимаются по одному домену: тот, который выбран.
+  Future<void> _collectEvidence() async {
+    final result = _selectedResult;
     if (result == null) return;
     await _evidence?.collect(
       result.host,
@@ -100,14 +158,38 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _copyReport() async {
-    final result = _controller?.result;
+    final result = _selectedResult;
     if (result == null) return;
-    await Clipboard.setData(ClipboardData(text: buildReport(result)));
+    await Clipboard.setData(
+      ClipboardData(
+        text: buildReport(
+          result,
+          evidence: _evidence?.bundle,
+          ipInfo: _evidence?.ipInfo,
+          unavailableHosts: _evidence?.unavailableHosts ?? const [],
+        ),
+      ),
+    );
     if (!mounted) return;
     setState(() => _copied = true);
     Future<void>.delayed(const Duration(seconds: 2), () {
       if (mounted) setState(() => _copied = false);
     });
+  }
+
+  /// Домены, которые не открылись: их перечисляют в обращении.
+  ///
+  /// Контрольная группа сюда не входит: она нужна для проверки сети, а не
+  /// для жалобы.
+  List<UnavailableHost> _unavailableHosts(BatchCheckResult result) {
+    return [
+      for (final item in result.items)
+        if (item.status != BatchStatus.available)
+          UnavailableHost(
+            host: normalizeHost(item.host),
+            reason: batchReason(item),
+          ),
+    ];
   }
 
   @override
@@ -137,46 +219,6 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             const SizedBox(height: 14),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _url,
-                    keyboardType: TextInputType.url,
-                    autocorrect: false,
-                    textInputAction: TextInputAction.go,
-                    onSubmitted: (_) => _run(),
-                    decoration: InputDecoration(
-                      labelText: s.urlHint,
-                      border: const OutlineInputBorder(),
-                      prefixIcon: const Icon(Icons.public),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                FilledButton.icon(
-                  onPressed: _controller?.running ?? false ? null : _run,
-                  icon: (_controller?.running ?? false)
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.search),
-                  label: Text((_controller?.running ?? false)
-                      ? s.checking
-                      : s.checkButton),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 18,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
             AnimatedBuilder(
               animation: _batch!,
               builder: (context, _) {
@@ -200,7 +242,13 @@ class _HomePageState extends State<HomePage> {
               animation: _batch!,
               builder: (context, _) {
                 final result = _batch?.result;
-                if (result != null) return BatchResultView(result: result);
+                if (result != null) {
+                  return BatchResultView(
+                    result: result,
+                    selectedHost: _selectedHost,
+                    onSelect: _select,
+                  );
+                }
                 final error = _batch?.error;
                 if (error != null) {
                   return Padding(
@@ -219,7 +267,7 @@ class _HomePageState extends State<HomePage> {
             AnimatedBuilder(
               animation: _controller!,
               builder: (context, _) {
-                final result = _controller?.result;
+                final result = _selectedResult;
 
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -259,41 +307,14 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                     ),
-                    if (result != null) ...[
-                      VerdictCard(result: result),
-                      Text(
-                        s.findingsTitle,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+                    if (result != null)
+                      HostDetailView(
+                        result: result,
+                        running: _controller!.running,
+                        copied: _copied,
+                        onCopyReport: _copyReport,
+                        onRecheck: _recheckSelected,
                       ),
-                      const SizedBox(height: 6),
-                      FindingsList(
-                        findings: result.verdict?.findings ?? const [],
-                      ),
-                      DnsAnswersCard(comparison: result.dnsComparison),
-                      TlsCard(results: result.tlsResults),
-                      HttpCard(result: result.httpResult),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: FilledButton.tonalIcon(
-                              onPressed: _copyReport,
-                              icon: Icon(_copied ? Icons.check : Icons.copy),
-                              label: Text(_copied ? s.copied : s.copyReport),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _run,
-                              icon: const Icon(Icons.refresh),
-                              label: Text(s.retry),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
                   ],
                 );
               },
@@ -302,7 +323,7 @@ class _HomePageState extends State<HomePage> {
             AnimatedBuilder(
               animation: _evidence!,
               builder: (context, _) {
-                final result = _controller?.result;
+                final result = _selectedResult;
                 if (result == null) return const SizedBox.shrink();
 
                 return EvidenceView(
@@ -313,6 +334,7 @@ class _HomePageState extends State<HomePage> {
                   applicant: _evidence!.applicant,
                   running: _evidence!.running,
                   collectingIpInfo: _evidence!.collectingIpInfo,
+                  unavailableHosts: _evidence!.unavailableHosts,
                   onCollect: _collectEvidence,
                   onCollectIpInfo: () => _evidence!.collectIpInfo(),
                   onApplicantChanged: _evidence!.updateApplicant,
@@ -330,66 +352,41 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// Собирает текстовый отчёт по результату проверки.
-String buildReport(SiteCheckResult result) {
-  final buffer = StringBuffer()
-    ..writeln('DPI Checker — ${result.url}')
-    ..writeln('Проверено: ${result.checkedAt.toIso8601String()}')
-    ..writeln();
+/// Текст отчёта для копирования: тот же, что сохраняется в файл `.txt`.
+String buildReport(
+  SiteCheckResult result, {
+  EvidenceBundle? evidence,
+  IpInfo? ipInfo,
+  List<UnavailableHost> unavailableHosts = const [],
+}) {
+  return const ReportExporter().toText(
+    result,
+    evidence: evidence,
+    ipInfo: ipInfo,
+    unavailableHosts: unavailableHosts,
+  );
+}
 
-  final verdict = result.verdict;
+/// Приводит домен к виду, в котором его знает проверка: без схемы и пути.
+String normalizeHost(String value) {
+  var host = value.trim().toLowerCase();
+  final scheme = host.indexOf('://');
+  if (scheme >= 0) host = host.substring(scheme + 3);
+  final slash = host.indexOf('/');
+  if (slash >= 0) host = host.substring(0, slash);
+  return host;
+}
+
+/// Сравнение доменов без учёта регистра и схемы.
+bool _sameHost(String a, String b) => normalizeHost(a) == normalizeHost(b);
+
+/// Что с доменом: вид блокировки или «не отвечает».
+String batchReason(BatchItem item) {
+  final verdict = item.verdict;
   if (verdict != null) {
-    buffer
-      ..writeln(
-          'ДИАГНОЗ: ${verdict.kind.title} (уверенность ${(verdict.confidence * 100).round()}%)')
-      ..writeln(verdict.summary)
-      ..writeln();
-    for (final f in verdict.findings) {
-      buffer.writeln('- ${f.title}');
-      if (f.detail != null) buffer.writeln('  ${f.detail}');
-      for (final e in f.evidence) {
-        buffer.writeln('  · $e');
-      }
-    }
-    buffer.writeln();
+    return '${verdict.kind.title} (${(verdict.confidence * 100).round()}%)';
   }
-
-  buffer.writeln('ЭТАПЫ:');
-  for (final stage in result.stages) {
-    final status = stage.ok ? 'OK' : 'СБОЙ';
-    final time = stage.duration?.inMilliseconds;
-    buffer.writeln(
-      '- ${stage.stage.label}: $status'
-      '${time != null ? ' ($time ms)' : ''}'
-      '${stage.detail != null ? ' — ${stage.detail}' : ''}',
-    );
-  }
-
-  final comparison = result.dnsComparison;
-  if (comparison != null) {
-    buffer
-      ..writeln()
-      ..writeln('DNS:');
-    for (final e in comparison.responses.entries) {
-      final addresses = e.value.uniqueAddresses;
-      buffer.writeln(
-        '- ${e.key}: '
-        '${addresses.isEmpty ? 'нет адресов' : addresses.join(', ')}'
-        '${e.value.ttl != null ? ' TTL ${e.value.ttl}' : ''}',
-      );
-    }
-  }
-
-  if (verdict != null && verdict.recommendations.isNotEmpty) {
-    buffer
-      ..writeln()
-      ..writeln('РЕКОМЕНДАЦИИ:');
-    for (final r in verdict.recommendations) {
-      buffer.writeln('- $r');
-    }
-  }
-
-  return buffer.toString();
+  return item.status.label;
 }
 
 /// Карточка со списками доменов: сколько настроено, кнопка правки и запуск
@@ -449,6 +446,13 @@ class _ResourceListsCard extends StatelessWidget {
               '${s.controlLabel}: ${config.control.length} '
               '${s.plural(config.control.length, 'домен', 'домена', 'доменов')}',
               style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              s.listEditorHint,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: 12),
             FilledButton.icon(

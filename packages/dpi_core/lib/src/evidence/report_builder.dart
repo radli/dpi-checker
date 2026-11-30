@@ -87,6 +87,7 @@ class ReportExporter {
     SiteCheckResult result, {
     EvidenceBundle? evidence,
     IpInfo? ipInfo,
+    List<UnavailableHost> unavailableHosts = const [],
   }) {
     final buffer = StringBuffer()
       ..writeln('DPI Checker — отчёт о проверке')
@@ -110,6 +111,8 @@ class ReportExporter {
       }
       buffer.writeln();
     }
+
+    _writeUnavailableHosts(buffer, unavailableHosts);
 
     buffer.writeln('ЭТАПЫ:');
     for (final stage in result.stages) {
@@ -181,6 +184,7 @@ class ReportExporter {
     SiteCheckResult result, {
     EvidenceBundle? evidence,
     IpInfo? ipInfo,
+    List<UnavailableHost> unavailableHosts = const [],
   }) {
     final buffer = StringBuffer()
       ..writeln('# Отчёт о проверке — ${result.host}')
@@ -214,6 +218,8 @@ class ReportExporter {
         }
       }
     }
+
+    _writeUnavailableHosts(buffer, unavailableHosts, markdown: true);
 
     buffer
       ..writeln('## Этапы')
@@ -285,6 +291,7 @@ class ReportExporter {
     SiteCheckResult result, {
     EvidenceBundle? evidence,
     IpInfo? ipInfo,
+    List<UnavailableHost> unavailableHosts = const [],
   }) {
     final verdict = result.verdict;
     final payload = <String, dynamic>{
@@ -365,6 +372,9 @@ class ReportExporter {
         'reachable': result.controlReachable,
         'resolved': result.controlResolved,
       },
+      'unavailableHosts': [
+        for (final h in unavailableHosts) {'host': h.host, 'reason': h.reason},
+      ],
       if (ipInfo != null)
         'ipInfo': {
           'ip': ipInfo.ip,
@@ -401,12 +411,27 @@ class ReportExporter {
     SiteCheckResult result, {
     EvidenceBundle? evidence,
     IpInfo? ipInfo,
+    List<UnavailableHost> unavailableHosts = const [],
   }) {
     return switch (format) {
-      ReportFormat.text => toText(result, evidence: evidence, ipInfo: ipInfo),
-      ReportFormat.markdown =>
-        toMarkdown(result, evidence: evidence, ipInfo: ipInfo),
-      ReportFormat.json => toJson(result, evidence: evidence, ipInfo: ipInfo),
+      ReportFormat.text => toText(
+          result,
+          evidence: evidence,
+          ipInfo: ipInfo,
+          unavailableHosts: unavailableHosts,
+        ),
+      ReportFormat.markdown => toMarkdown(
+          result,
+          evidence: evidence,
+          ipInfo: ipInfo,
+          unavailableHosts: unavailableHosts,
+        ),
+      ReportFormat.json => toJson(
+          result,
+          evidence: evidence,
+          ipInfo: ipInfo,
+          unavailableHosts: unavailableHosts,
+        ),
     };
   }
 
@@ -416,6 +441,28 @@ class ReportExporter {
     final stamp =
         DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
     return 'dpi-checker-$safe-$stamp.${format.extension}';
+  }
+
+  /// Перечисляет домены, которые не открылись при проверке списка.
+  ///
+  /// Отчёт снимается по одному домену, но приложение проверяет список: в
+  /// отчёте должны быть видны и остальные проблемные домены.
+  void _writeUnavailableHosts(
+    StringBuffer buffer,
+    List<UnavailableHost> unavailableHosts, {
+    bool markdown = false,
+  }) {
+    if (unavailableHosts.isEmpty) return;
+
+    buffer
+      ..writeln()
+      ..writeln(markdown ? '## Недоступные ресурсы' : 'НЕДОСТУПНЫЕ РЕСУРСЫ:');
+    for (final h in unavailableHosts) {
+      buffer.writeln(markdown
+          ? '- **${h.host}** — ${h.reason}'
+          : '- ${h.host} — ${h.reason}');
+    }
+    buffer.writeln();
   }
 
   void _writeEvidence(
@@ -480,6 +527,7 @@ class ComplaintSetBuilder {
     ApplicantDetails applicant = const ApplicantDetails(),
     EvidenceBundle? evidence,
     IpInfo? ipInfo,
+    List<UnavailableHost> unavailableHosts = const [],
   }) {
     return {
       for (final target in ComplaintTarget.values)
@@ -489,6 +537,7 @@ class ComplaintSetBuilder {
           applicant: applicant,
           evidence: evidence,
           ipInfo: ipInfo,
+          unavailableHosts: unavailableHosts,
         ),
     };
   }

@@ -179,6 +179,24 @@ class IpInfo {
       (city?.isNotEmpty ?? false);
 }
 
+/// Домен, который не открылся при проверке списка.
+///
+/// Технические улики собираются для одного домена — того, который выбрал
+/// пользователь. Но в обращении перечисляются все недоступные домены:
+/// адресату важно видеть картину целиком, а не один пример.
+class UnavailableHost {
+  const UnavailableHost({required this.host, required this.reason});
+
+  /// Домен, который не открылся.
+  final String host;
+
+  /// Что с ним случилось: «фильтрация по SNI (90%)», «не отвечает».
+  final String reason;
+
+  @override
+  String toString() => '$host — $reason';
+}
+
 /// Набор улик по одному хосту.
 class EvidenceBundle {
   const EvidenceBundle({

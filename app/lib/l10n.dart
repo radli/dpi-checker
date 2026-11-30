@@ -19,10 +19,6 @@ class AppStrings {
   String get tagline => isRu
       ? 'Проверка доступности сайта, DNS и блокировок'
       : 'Site availability, DNS and blocking diagnostics';
-  String get urlHint => isRu
-      ? 'Домен или адрес (например, example.com)'
-      : 'Domain or URL (e.g. example.com)';
-  String get checkButton => isRu ? 'Проверить' : 'Check';
   String get checking => isRu ? 'Проверяем…' : 'Checking…';
   String get retry => isRu ? 'Проверить снова' : 'Check again';
   String get copyReport => isRu ? 'Скопировать отчёт' : 'Copy report';
@@ -54,6 +50,13 @@ class AppStrings {
   String get onePerLineHint =>
       isRu ? 'По одному домену в строке' : 'One domain per line';
   String get editLists => isRu ? 'Настроить списки' : 'Edit lists';
+  String get addHost => isRu ? 'Добавить домен' : 'Add domain';
+  String get removeHost => isRu ? 'Удалить домен' : 'Remove domain';
+  String get listEditorHint => isRu
+      ? 'Свои домены добавляйте сюда: отдельного поля ввода нет, проверяются '
+          'только домены из этого списка.'
+      : 'Add your own domains here: there is no separate input field, only '
+          'the domains from this list are checked.';
   String get bypassAdviceNote => isRu
       ? 'Советы по обходу блокировки задаются конфигом сборки и здесь не меняются.'
       : 'Bypass advice is set by the build config and cannot be changed here.';
@@ -72,6 +75,11 @@ class AppStrings {
   String get batchProgress => isRu ? 'Проверено' : 'Checked';
   String get batchCooldown =>
       isRu ? 'Следующая проверка через' : 'Next check in';
+  String get batchSelectHint => isRu
+      ? 'Нажмите на домен в списке — откроются подробности проверки и сбор '
+          'улик по нему.'
+      : 'Tap a domain in the list to see the details and collect evidence '
+          'for it.';
 
   /// Строка о контрольной группе: работает сеть или нет.
   String batchControl(int available, int total, bool networkWorks) {
@@ -100,6 +108,17 @@ class AppStrings {
   String get evidenceCollect => isRu ? 'Собрать улики' : 'Collect evidence';
   String get evidenceCollecting =>
       isRu ? 'Собираем улики…' : 'Collecting evidence…';
+  String get evidenceHost => isRu ? 'Домен для улик' : 'Domain for evidence';
+  String get evidenceOneHost => isRu
+      ? 'Технические улики снимаются по одному домену — по выбранному. '
+          'В обращении перечисляются все недоступные домены.'
+      : 'Technical evidence is collected for a single domain — the selected '
+          'one. The complaint lists all unavailable domains.';
+  String get unavailableHosts =>
+      isRu ? 'Недоступные домены' : 'Unavailable domains';
+  String get unavailableHostsEmpty => isRu
+      ? 'Все домены из списка открылись.'
+      : 'All domains from the list were available.';
   String get evidenceNothing => isRu
       ? 'Улик пока нет: выполните команды вручную и вставьте вывод.'
       : 'No evidence yet: run the commands manually and paste the output.';

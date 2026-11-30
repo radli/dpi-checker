@@ -5,9 +5,20 @@ import '../l10n.dart';
 
 /// Итог пакетной проверки: сводка и список хостов.
 class BatchResultView extends StatelessWidget {
-  const BatchResultView({required this.result, super.key});
+  const BatchResultView({
+    required this.result,
+    this.selectedHost,
+    this.onSelect,
+    super.key,
+  });
 
   final BatchCheckResult result;
+
+  /// Хост, который выбран для подробностей и сбора улик.
+  final String? selectedHost;
+
+  /// Выбор хоста из списка.
+  final ValueChanged<String>? onSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -71,8 +82,20 @@ class BatchResultView extends StatelessWidget {
                 ),
               ),
             ],
+            const SizedBox(height: 10),
+            Text(
+              s.batchSelectHint,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
             const SizedBox(height: 12),
-            for (final item in result.items) _BatchRow(item: item),
+            for (final item in result.items)
+              _BatchRow(
+                item: item,
+                selected: _isSelected(item.host),
+                onSelect: onSelect,
+              ),
             if (result.control.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text(
@@ -82,12 +105,24 @@ class BatchResultView extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              for (final item in result.control) _BatchRow(item: item),
+              for (final item in result.control)
+                _BatchRow(
+                  item: item,
+                  selected: _isSelected(item.host),
+                  onSelect: onSelect,
+                ),
             ],
           ],
         ),
       ),
     );
+  }
+
+  /// Выбран ли этот хост.
+  bool _isSelected(String host) {
+    final selected = selectedHost;
+    if (selected == null) return false;
+    return selected.toLowerCase() == host.toLowerCase();
   }
 }
 
@@ -124,9 +159,19 @@ class _CountChip extends StatelessWidget {
 }
 
 class _BatchRow extends StatelessWidget {
-  const _BatchRow({required this.item});
+  const _BatchRow({
+    required this.item,
+    this.selected = false,
+    this.onSelect,
+  });
 
   final BatchItem item;
+
+  /// Выбран ли этот хост.
+  final bool selected;
+
+  /// Обработчик выбора хоста.
+  final ValueChanged<String>? onSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -138,7 +183,7 @@ class _BatchRow extends StatelessWidget {
       BatchStatus.down => const Color(0xFFC62828),
     };
 
-    return Padding(
+    final row = Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -171,7 +216,33 @@ class _BatchRow extends StatelessWidget {
               ],
             ),
           ),
+          if (selected)
+            Icon(
+              Icons.chevron_right,
+              size: 18,
+              color: theme.colorScheme.primary,
+            ),
         ],
+      ),
+    );
+
+    final callback = onSelect;
+    if (callback == null) return row;
+
+    // Строка нажимается: список — единственный источник адресов, из него же
+    // выбирается домен для подробностей и сбора улик.
+    return Material(
+      color: selected
+          ? theme.colorScheme.primary.withValues(alpha: 0.12)
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => callback(item.host),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: row,
+        ),
       ),
     );
   }

@@ -120,20 +120,25 @@ class ComplaintBuilder {
   /// Формулировки намеренно осторожные: «признаки фильтрации», а не
   /// утверждение о блокировке. Тот, кто разбирается в теме, и так поймёт, а
   /// формулировка «заблокировано» без доказательств ослабляет обращение.
+  ///
+  /// [unavailableHosts] — домены, которые не открылись при проверке списка.
+  /// Технические подробности в тексте относятся только к [result]: улики
+  /// собираются для одного домена, а перечень проблемных — для всех.
   String build({
     required SiteCheckResult result,
     required ComplaintTarget target,
     ApplicantDetails applicant = const ApplicantDetails(),
     EvidenceBundle? evidence,
     IpInfo? ipInfo,
+    List<UnavailableHost> unavailableHosts = const [],
   }) {
     final verdict = result.verdict;
     final host = result.host;
     final buffer = StringBuffer();
 
-    _writeSubject(buffer, host, target);
+    _writeSubject(buffer, host, target, unavailableHosts);
     _writeGreeting(buffer, applicant, target);
-    _writeFacts(buffer, result, verdict, host);
+    _writeFacts(buffer, result, verdict, host, unavailableHosts);
     _writeNetwork(buffer, ipInfo, applicant, result.checkedAt);
     _writeEvidence(buffer, evidence);
     _writeAsk(buffer, target);
@@ -142,12 +147,27 @@ class ComplaintBuilder {
     return buffer.toString();
   }
 
-  void _writeSubject(StringBuffer buffer, String host, ComplaintTarget target) {
+  void _writeSubject(
+    StringBuffer buffer,
+    String host,
+    ComplaintTarget target,
+    List<UnavailableHost> unavailableHosts,
+  ) {
     buffer
       ..writeln('Обращение о признаках фильтрации доступа к интернет-ресурсу')
       ..writeln()
-      ..writeln('Адресат: ${target.title}')
-      ..writeln('Ресурс: $host');
+      ..writeln('Адресат: ${target.title}');
+
+    // Ресурсов может быть несколько: в обращении перечисляем все домены,
+    // которые не открылись.
+    final resources = unavailableHosts.isNotEmpty
+        ? unavailableHosts.map((h) => h.host).toList()
+        : <String>[host];
+    buffer.writeln(
+      resources.length > 1
+          ? 'Ресурсы: ${resources.join(', ')}'
+          : 'Ресурс: ${resources.first}',
+    );
 
     // Контакт адресата нужен в самом тексте: письмо копируют целиком и
     // отправляют, не перечитывая заголовок.
@@ -190,11 +210,29 @@ class ComplaintBuilder {
     SiteCheckResult result,
     Verdict? verdict,
     String host,
+    List<UnavailableHost> unavailableHosts,
   ) {
     buffer.writeln('1. Описание проблемы');
     buffer.writeln();
 
-    if (verdict != null) {
+    // Доменов с проблемами может быть несколько: технические подробности
+    // относятся к основному домену, а перечень — ко всем сразу.
+    final others = unavailableHosts
+        .where((h) => h.host.toLowerCase() != host.toLowerCase())
+        .toList();
+
+    if (others.isNotEmpty) {
+      buffer.writeln(
+        'При проверке списка интернет-ресурсов зафиксированы признаки '
+        'фильтрации доступа к следующим доменам:',
+      );
+      for (final h in unavailableHosts) {
+        buffer.writeln('- ${h.host} — ${h.reason}');
+      }
+      buffer
+        ..writeln()
+        ..writeln('Подробные результаты проверки приведены по домену $host.');
+    } else if (verdict != null) {
       // Название диагноза не приводим к нижнему регистру: «фильтрация по sni»
       // в официальном письме выглядит небрежно, а «SNI» — это термин.
       buffer.writeln(

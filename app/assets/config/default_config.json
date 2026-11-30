@@ -12,12 +12,8 @@
     "gosuslugi.ru",
     "vk.com",
     "wildberries.ru",
-    "avito.ru",
     "mos.ru",
-    "rkn.gov.ru",
-    "nalog.gov.ru",
-    "rutube.ru",
-    "kinopoisk.ru"
+    "rutube.ru"
   ],
   "stubMarkers": {
     "решению роскомнадзора": "заглушка РКН",
