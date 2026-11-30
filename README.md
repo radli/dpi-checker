@@ -220,6 +220,9 @@ flutter build macos --release \
 | `The settings are not yet available for build` | Конфигурационный кэш Gradle мешает в изолированном окружении: `org.gradle.configuration-cache=false` |
 | rsync: `Operation not permitted` при сборке Flutter | SDK Flutter установлен в read-only каталог — Flutter не может обновить артефакты движка. Перенесите SDK в каталог, куда можно писать, либо собирайте в CI |
 | Тесты ядра падают на таймаутах | Нужен доступ к UDP/53 на localhost. Проверьте, что не запущен другой процесс на порту тестового мок-сервера |
+| CI: джоба macOS отменяется сразу, без логов | Образ раннера выведен из эксплуатации (`macos-14`/Sonoma — с ноября 2026). Укажите живой образ: `macos-15` |
+| CI: `sdkmanager: command not found` | `sdkmanager` не в `PATH` раннера. Ставить NDK вручную не нужно: `flutter.ndkVersion` подтягивает сам AGP (`android.builder.sdkDownload=true`) |
+| CI: `Compress-Archive` падает при упаковке | Не создан каталог назначения. Перед `Compress-Archive` выполните `New-Item -ItemType Directory -Force` |
 
 Локальные, машинно-специфичные настройки Gradle держите **вне репозитория** —
 в `~/.gradle/gradle.properties` или в файле `GRADLE_USER_HOME/gradle.properties`.

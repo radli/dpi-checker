@@ -14,7 +14,7 @@ jobs:
     name: Тесты ядра (dart test)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: '3.14.0'
@@ -35,7 +35,7 @@ jobs:
     name: Анализ и тесты приложения
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -58,7 +58,7 @@ jobs:
     name: Сборка Windows
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -69,16 +69,18 @@ jobs:
         run: flutter pub get
       - working-directory: app
         run: flutter build windows --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dpi-checker-windows
           path: app/build/windows/x64/runner/Release/
 
   build-macos:
     name: Сборка macOS
-    runs-on: macos-14
+    # macos-14 (Sonoma) выведен из эксплуатации 2 ноября 2026 — джобы с таким
+    # образом отменяются сразу. macos-15 (Sequoia) живёт и совместим с Flutter 3.50.
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -89,7 +91,7 @@ jobs:
         run: flutter pub get
       - working-directory: app
         run: flutter build macos --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dpi-checker-macos
           path: app/build/macos/Build/Products/Release/
@@ -98,8 +100,8 @@ jobs:
     name: Сборка Android (APK)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -108,14 +110,16 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - name: Установка NDK (flutter.ndkVersion)
-        run: sdkmanager "ndk;28.2.13676358"
+      # NDK ставить не нужно: flutter.ndkVersion (28.2.13676358) подтягивает
+      # сам Android Gradle Plugin — в gradle.properties включён
+      # android.builder.sdkDownload=true. Отдельный вызов sdkmanager из CI
+      # падал, потому что его нет в PATH раннера.
       - name: flutter pub get
         working-directory: app
         run: flutter pub get
       - working-directory: app
         run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dpi-checker-apk
           path: app/build/app/outputs/flutter-apk/*.apk
