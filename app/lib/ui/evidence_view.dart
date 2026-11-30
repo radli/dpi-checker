@@ -145,7 +145,8 @@ class _EvidenceViewState extends State<EvidenceView> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.fact_check_outlined),
-              label: Text(widget.running ? s.evidenceCollecting : s.evidenceCollect),
+              label: Text(
+                  widget.running ? s.evidenceCollecting : s.evidenceCollect),
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(42),
               ),

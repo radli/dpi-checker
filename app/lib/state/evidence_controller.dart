@@ -130,8 +130,7 @@ class EvidenceController extends ChangeNotifier {
   }
 
   /// Текст обращения к [target].
-  String complaintFor(ComplaintTarget target) =>
-      complaints[target] ?? '';
+  String complaintFor(ComplaintTarget target) => complaints[target] ?? '';
 
   /// Отчёт в выбранном формате.
   String report(ReportFormat format) {
@@ -180,7 +179,8 @@ class EvidenceController extends ChangeNotifier {
   /// переменных окружения, на Android — внешний каталог приложения, который
   /// виден в файловом менеджере.
   Future<String> exportDirectory() async =>
-      resolveExportDirectory(Platform.environment, isAndroid: Platform.isAndroid);
+      resolveExportDirectory(Platform.environment,
+          isAndroid: Platform.isAndroid);
 }
 
 /// Вычисляет каталог для выгрузки отчётов.

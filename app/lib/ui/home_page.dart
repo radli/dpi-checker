@@ -82,8 +82,9 @@ class _HomePageState extends State<HomePage> {
     if (result == null) return;
     await _evidence?.collect(
       result.host,
-      referenceAddress:
-          result.referenceAddresses.isEmpty ? null : result.referenceAddresses.first,
+      referenceAddress: result.referenceAddresses.isEmpty
+          ? null
+          : result.referenceAddresses.first,
     );
   }
 

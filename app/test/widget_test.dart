@@ -188,7 +188,8 @@ void main() {
                   EvidenceView(
                     host: 'example.org',
                     complaints: {
-                      ComplaintTarget.cmuSsoP: 'Обращение о признаках фильтрации',
+                      ComplaintTarget.cmuSsoP:
+                          'Обращение о признаках фильтрации',
                     },
                     bundle: bundle,
                     ipInfo: null,
@@ -223,7 +224,8 @@ void main() {
       expect(find.text('JSON (.json)'), findsOneWidget);
     });
 
-    testWidgets('раздел появляется только после проверки сайта', (tester) async {
+    testWidgets('раздел появляется только после проверки сайта',
+        (tester) async {
       await pumpApp(tester);
 
       expect(find.text('Данные для провайдера'), findsNothing);

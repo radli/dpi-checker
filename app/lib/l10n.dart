@@ -97,15 +97,13 @@ class AppStrings {
       : 'Runs the actual system utilities (ping, traceroute, curl) and '
           'prepares the complaint text. The commands run under your account '
           'and their output goes into the report.';
-  String get evidenceCollect =>
-      isRu ? 'Собрать улики' : 'Collect evidence';
+  String get evidenceCollect => isRu ? 'Собрать улики' : 'Collect evidence';
   String get evidenceCollecting =>
       isRu ? 'Собираем улики…' : 'Collecting evidence…';
   String get evidenceNothing => isRu
       ? 'Улик пока нет: выполните команды вручную и вставьте вывод.'
       : 'No evidence yet: run the commands manually and paste the output.';
-  String get evidenceApplicant =>
-      isRu ? 'Ваши данные' : 'Your details';
+  String get evidenceApplicant => isRu ? 'Ваши данные' : 'Your details';
   String get evidenceFieldName => isRu ? 'ФИО' : 'Full name';
   String get evidenceFieldAddress =>
       isRu ? 'Почтовый адрес для ответа' : 'Postal address for the reply';
@@ -122,15 +120,12 @@ class AppStrings {
           'click.';
   String get evidenceIpButton =>
       isRu ? 'Определить внешний адрес' : 'Detect external address';
-  String get evidenceComplaint =>
-      isRu ? 'Текст обращения' : 'Complaint text';
+  String get evidenceComplaint => isRu ? 'Текст обращения' : 'Complaint text';
   String get evidenceComplaintEmpty => isRu
       ? 'Сначала проверьте сайт — текст появится здесь.'
       : 'Check the site first — the text will appear here.';
-  String get evidenceMailLink =>
-      isRu ? 'Ссылка для почты' : 'Mail link';
-  String get evidenceExport =>
-      isRu ? 'Выгрузить отчёт' : 'Export report';
+  String get evidenceMailLink => isRu ? 'Ссылка для почты' : 'Mail link';
+  String get evidenceExport => isRu ? 'Выгрузить отчёт' : 'Export report';
   String get evidenceSaved => isRu ? 'Сохранено' : 'Saved';
   String get copy => isRu ? 'Копировать' : 'Copy';
 
