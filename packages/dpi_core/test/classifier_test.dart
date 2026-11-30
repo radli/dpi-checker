@@ -267,6 +267,35 @@ void main() {
       expect(verdict.confidence, greaterThan(0.7));
     });
 
+    test('резолвер упал, но контрольный домен резолвится — блокировка DNS', () {
+      // Сценарий с Android: getaddrinfo не отличает NXDOMAIN от сетевой
+      // ошибки, но контрольный домен через тот же резолвер находится.
+      final verdict = classifier.classify(
+        dnsAnomalies: const [
+          DnsAnomaly(
+            kind: DnsAnomalyKind.serverError,
+            title: 'Резолвер Система ответил ошибкой',
+            detail: "SocketException: Failed host lookup: 'facebook.com'",
+            confidence: 0.4,
+          ),
+        ],
+        systemAddresses: const [],
+        referenceAddresses: const ['31.13.72.36'],
+        tcpResults: const [],
+        tlsResults: const [],
+        controlResolved: true,
+        localResolutionFailed: true,
+        host: 'facebook.com',
+      );
+
+      expect(verdict.kind, BlockKind.dnsBlocked);
+      expect(verdict.confidence, greaterThan(0.7));
+      expect(
+        verdict.findings.any((f) => f.title.contains('не отдаёт адрес')),
+        isTrue,
+      );
+    });
+
     test('сайт открывается, эталон недоступен — вердикт «Доступен»', () {
       final verdict = classifier.classify(
         dnsAnomalies: const [

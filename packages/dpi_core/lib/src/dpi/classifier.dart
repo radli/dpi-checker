@@ -107,9 +107,38 @@ class DpiClassifier {
       );
     }
 
-    // Резолвер не ответил вовсе — это проблема сети или с DNS, а не
-    // блокировка домена. Если даже контрольный домен не резолвится, то сломан
-    // весь DNS, и говорить о блокировке сайта нельзя.
+    // Резолвер не ответил вовсе. Дальше всё решает контрольный домен:
+    //
+    // * контрольный домен резолвится — значит, DNS работает, и отказ именно
+    //   на этом имени (NXDOMAIN от провайдера). Это блокировка на уровне DNS;
+    // * контрольный домен тоже не резолвится — сломан весь DNS, и говорить о
+    //   блокировке сайта нельзя.
+    //
+    // Отдельно отмечу, что системный резолвер не различает NXDOMAIN и сетевую
+    // ошибку (Android отдаёт для обоих одно и то же сообщение), поэтому
+    // уверенность здесь ниже, чем у эталонного сравнения.
+    if (localResolutionFailed && controlResolved == true) {
+      findings.add(
+        Finding(
+          kind: BlockKind.dnsBlocked,
+          title: 'Ваш DNS не отдаёт адрес для этого домена',
+          detail: 'Системный резолвер не нашёл «$host», хотя контрольный домен '
+              '$controlHost через него же резолвится. Значит, имя не отдаёт '
+              'именно ваш DNS — как правило, провайдер отвечает «NXDOMAIN» на '
+              'заблокированные домены.',
+          evidence: [
+            'Контрольный домен $controlHost: резолвится',
+            if (referenceAddresses.isNotEmpty)
+              'Эталон отдал адреса: ${referenceAddresses.join(', ')}',
+            if (serverErrorAnomaly != null && serverErrorAnomaly.detail != null)
+              'Ответ системного резолвера: ${serverErrorAnomaly.detail}',
+          ],
+          confidence: 0.75,
+          severity: FindingSeverity.critical,
+        ),
+      );
+    }
+
     if (localResolutionFailed && controlResolved == false) {
       findings.add(
         Finding(
@@ -416,8 +445,39 @@ class DpiClassifier {
         dnsBroken: dnsBroken,
       ),
       findings: findings,
-      recommendations: _recommend(kind, dnsBroken: dnsBroken),
+      recommendations: _recommendAll(
+        kind: kind,
+        criticalKinds: findings
+            .where((f) => f.severity == FindingSeverity.critical)
+            .map((f) => f.kind)
+            .toSet(),
+        dnsBroken: dnsBroken,
+      ),
     );
+  }
+
+  /// Советы по вердикту и по всем критическим находкам.
+  ///
+  /// Если домен заблокирован и на уровне DNS, и по SNI, нужны оба совета —
+  /// смена DNS не поможет против фильтрации по имени.
+  List<String> _recommendAll({
+    required BlockKind kind,
+    required Set<BlockKind> criticalKinds,
+    required bool dnsBroken,
+  }) {
+    final out = <String>[];
+    void add(BlockKind candidate) {
+      for (final recommendation
+          in _recommend(candidate, dnsBroken: dnsBroken)) {
+        if (!out.contains(recommendation)) out.add(recommendation);
+      }
+    }
+
+    add(kind);
+    for (final candidate in criticalKinds) {
+      add(candidate);
+    }
+    return out;
   }
 
   String _summarize(

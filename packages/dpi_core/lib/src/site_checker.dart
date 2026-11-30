@@ -421,7 +421,8 @@ class SiteChecker {
       return 'Локальный DNS: домен не найден (NXDOMAIN)';
     }
     if (local.failed) {
-      return 'Резолвер не ответил: ${local.error ?? "нет связи с DNS"}';
+      return 'Системный DNS не вернул адрес: '
+          '${local.error ?? "нет связи с DNS"}';
     }
     if (fallbackAddresses.isNotEmpty) {
       return 'Адреса эталона: ${fallbackAddresses.join(', ')}';
