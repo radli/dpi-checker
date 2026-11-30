@@ -1,5 +1,7 @@
 import 'package:dpi_checker/config/app_config.dart';
+import 'package:dpi_checker/l10n.dart';
 import 'package:dpi_checker/main.dart';
+import 'package:dpi_checker/ui/batch_view.dart';
 import 'package:dpi_checker/ui/stage_ladder.dart';
 import 'package:dpi_core/dpi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -81,6 +83,57 @@ void main() {
         findsOneWidget,
         reason: 'флаг обходных советов пользователю не показываем',
       );
+    });
+
+    testWidgets('на главном экране есть кнопка пакетной проверки',
+        (tester) async {
+      await pumpApp(tester);
+
+      expect(find.text('Проверить список'), findsOneWidget);
+    });
+
+    testWidgets('сводка показывает счётчики и проблемные хосты',
+        (tester) async {
+      final result = BatchCheckResult(
+        items: [
+          const BatchItem(host: 'ok.ru', status: BatchStatus.available),
+          BatchItem(
+            host: 'blocked.ru',
+            status: BatchStatus.blocked,
+            verdict: Verdict(
+              kind: BlockKind.dnsBlocked,
+              confidence: 0.9,
+              summary: '',
+            ),
+          ),
+        ],
+        control: const [
+          BatchItem(host: 'ya.ru', status: BatchStatus.available),
+        ],
+        summary: const BatchSummary(
+          total: 2,
+          available: 1,
+          blocked: 1,
+          controlTotal: 1,
+          controlAvailable: 1,
+        ),
+        startedAt: DateTime(2026),
+        finishedAt: DateTime(2026),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StringsScope(
+            strings: const AppStrings(Locale('ru')),
+            child: BatchResultView(result: result),
+          ),
+        ),
+      );
+
+      expect(find.text('1 доступно'), findsOneWidget);
+      expect(find.text('1 заблокировано'), findsOneWidget);
+      expect(find.text('blocked.ru'), findsOneWidget);
+      expect(find.textContaining('сеть работает'), findsOneWidget);
     });
 
     testWidgets('изменённый список применяется', (tester) async {

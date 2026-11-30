@@ -4,6 +4,8 @@
 /// `dart test` и переиспользуется на всех платформах.
 library;
 
+export 'src/batch/batch_checker.dart';
+export 'src/batch/batch_models.dart';
 export 'src/config/checker_config.dart';
 export 'src/dns/dns_analyzer.dart';
 export 'src/dns/dns_message.dart';

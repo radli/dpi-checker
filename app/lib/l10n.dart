@@ -59,6 +59,34 @@ class AppStrings {
       : 'Bypass advice is set by the build config and cannot be changed here.';
   String get save => isRu ? 'Сохранить' : 'Save';
   String get cancel => isRu ? 'Отмена' : 'Cancel';
+
+  // ── Пакетная проверка ───────────────────────────────────────────────────
+  String get checkList => isRu ? 'Проверить список' : 'Check list';
+  String get checkingList => isRu ? 'Проверяем список…' : 'Checking list…';
+  String get batchTitle => isRu ? 'Сводка по списку' : 'List summary';
+  String get batchAvailable => isRu ? 'доступно' : 'available';
+  String get batchBlocked => isRu ? 'заблокировано' : 'blocked';
+  String get batchDegraded => isRu ? 'неясно' : 'unclear';
+  String get batchDown => isRu ? 'не отвечает' : 'no response';
+  String get batchControlGroup => isRu ? 'Контрольная группа' : 'Control group';
+  String get batchProgress => isRu ? 'Проверено' : 'Checked';
+  String get batchCooldown =>
+      isRu ? 'Следующая проверка через' : 'Next check in';
+
+  /// Строка о контрольной группе: работает сеть или нет.
+  String batchControl(int available, int total, bool networkWorks) {
+    if (isRu) {
+      return networkWorks
+          ? 'Контрольная группа: $available из $total доступны — сеть работает'
+          : 'Контрольная группа: $available из $total доступны — сеть не '
+              'работает, выводы недостоверны';
+    }
+    return networkWorks
+        ? 'Control group: $available of $total available — the network works'
+        : 'Control group: $available of $total available — the network does '
+            'not work, the results are unreliable';
+  }
+
   String get resetToDefaults =>
       isRu ? 'Сбросить к значениям сборки' : 'Reset to build defaults';
 

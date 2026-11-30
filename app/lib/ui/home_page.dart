@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 
 import '../config/app_config.dart';
 import '../l10n.dart';
+import '../state/batch_controller.dart';
 import '../state/check_controller.dart';
+import 'batch_view.dart';
 import 'result_view.dart';
 import 'settings_screen.dart';
 import 'stage_ladder.dart';
@@ -26,6 +28,7 @@ class _HomePageState extends State<HomePage> {
   /// Контроллер пересоздаётся, если изменился конфиг: в него попадают
   /// таймауты, маркеры заглушек и правила показа рекомендаций.
   CheckController? _controller;
+  BatchController? _batch;
   CheckerConfig? _appliedConfig;
   bool _copied = false;
 
@@ -35,7 +38,9 @@ class _HomePageState extends State<HomePage> {
     final config = ConfigScope.of(context).config;
     if (_controller == null || _appliedConfig != config) {
       _controller?.dispose();
+      _batch?.dispose();
       _controller = CheckController(config: config);
+      _batch = BatchController(config: config);
       _appliedConfig = config;
     }
   }
@@ -44,6 +49,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     _url.dispose();
     _controller?.dispose();
+    _batch?.dispose();
     super.dispose();
   }
 
@@ -52,6 +58,12 @@ class _HomePageState extends State<HomePage> {
     if (input.isEmpty) return;
     FocusScope.of(context).unfocus();
     await _controller!.run(input);
+  }
+
+  /// Проверяет весь список ресурсов из конфига.
+  Future<void> _runBatch() async {
+    final config = ConfigScope.of(context).config;
+    await _batch?.run(targets: config.targets, control: config.control);
   }
 
   Future<void> _copyReport() async {
@@ -132,11 +144,43 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
             const SizedBox(height: 16),
-            _ResourceListsCard(
-              onEdit: () => showSettings(
-                context,
-                ConfigScope.of(context).defaults,
-              ),
+            AnimatedBuilder(
+              animation: _batch!,
+              builder: (context, _) {
+                return _ResourceListsCard(
+                  onEdit: () => showSettings(
+                    context,
+                    ConfigScope.of(context).defaults,
+                  ),
+                  onCheck: _runBatch,
+                  running: _batch?.running ?? false,
+                  progressText: (_batch?.total ?? 0) > 0
+                      ? '${_batch!.done} / ${_batch!.total}'
+                      : null,
+                  currentHost: _batch?.currentHost,
+                  cooldownLeft: _batch?.cooldownLeft ?? Duration.zero,
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            AnimatedBuilder(
+              animation: _batch!,
+              builder: (context, _) {
+                final result = _batch?.result;
+                if (result != null) return BatchResultView(result: result);
+                final error = _batch?.error;
+                if (error != null) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      error,
+                      style:
+                          TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+                  );
+                }
+                return const SizedBox.shrink();
+              },
             ),
             const SizedBox(height: 16),
             AnimatedBuilder(
@@ -290,17 +334,39 @@ String buildReport(SiteCheckResult result) {
   return buffer.toString();
 }
 
-/// Карточка со списками доменов: сколько настроено и кнопка правки.
+/// Карточка со списками доменов: сколько настроено, кнопка правки и запуск
+/// пакетной проверки.
 class _ResourceListsCard extends StatelessWidget {
-  const _ResourceListsCard({required this.onEdit});
+  const _ResourceListsCard({
+    required this.onEdit,
+    required this.onCheck,
+    required this.running,
+    required this.progressText,
+    required this.currentHost,
+    required this.cooldownLeft,
+  });
 
   final VoidCallback onEdit;
+  final VoidCallback onCheck;
+
+  /// Идёт ли пакетная проверка.
+  final bool running;
+
+  /// «3 / 7» — сколько хостов проверено.
+  final String? progressText;
+
+  /// Хост, который проверяется сейчас.
+  final String? currentHost;
+
+  /// Сколько осталось до следующей проверки.
+  final Duration cooldownLeft;
 
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final theme = Theme.of(context);
     final config = ConfigScope.of(context).config;
+    final cooling = cooldownLeft > Duration.zero;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -326,6 +392,41 @@ class _ResourceListsCard extends StatelessWidget {
               '${s.plural(config.control.length, 'домен', 'домена', 'доменов')}',
               style: theme.textTheme.bodySmall,
             ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: running || cooling ? null : onCheck,
+              icon: running
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.playlist_add_check),
+              label: Text(running ? s.checkingList : s.checkList),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(42),
+              ),
+            ),
+            if (running && progressText != null) ...[
+              const SizedBox(height: 10),
+              LinearProgressIndicator(minHeight: 4),
+              const SizedBox(height: 6),
+              Text(
+                currentHost == null
+                    ? '${s.batchProgress}: $progressText'
+                    : '${s.batchProgress}: $progressText — $currentHost',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+            if (cooling) ...[
+              const SizedBox(height: 8),
+              Text(
+                '${s.batchCooldown}: ${_formatLeft(cooldownLeft)}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: const Color(0xFFF9A825),
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: onEdit,
@@ -336,5 +437,11 @@ class _ResourceListsCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  static String _formatLeft(Duration left) {
+    final minutes = left.inMinutes;
+    final seconds = left.inSeconds % 60;
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
   }
 }
