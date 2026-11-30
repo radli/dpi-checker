@@ -1,9 +1,13 @@
+import 'package:dpi_checker/config/app_config.dart';
 import 'package:dpi_checker/main.dart';
 import 'package:dpi_checker/ui/stage_ladder.dart';
+import 'package:dpi_core/dpi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   /// Загружает приложение и падает сразу, если при отрисовке было исключение.
   Future<void> pumpApp(WidgetTester tester) async {
     await tester.pumpWidget(const DpiCheckerApp());
@@ -40,5 +44,60 @@ void main() {
     expect(find.text('TCP'), findsOneWidget);
     expect(find.text('TLS'), findsOneWidget);
     expect(find.text('HTTP'), findsOneWidget);
+  });
+
+  group('Конфигурация сборки', () {
+    test('читается из ресурсов и содержит списки по умолчанию', () async {
+      final config = await AppConfig.load();
+
+      expect(config.targets, isNotEmpty);
+      expect(config.control, contains('ya.ru'));
+      expect(config.includeBypassAdvice, isFalse,
+          reason: 'советы по обходу по умолчанию выключены');
+      expect(config.recommendationsEnabled, isTrue);
+    });
+
+    testWidgets('списки видны на главном экране и редактируются',
+        (tester) async {
+      await tester.pumpWidget(
+        const DpiCheckerApp(
+          config: CheckerConfig(
+            targets: ['a.ru', 'b.ru'],
+            control: ['ya.ru'],
+          ),
+        ),
+      );
+
+      expect(find.text('Проверяемые домены: 2 домена'), findsOneWidget);
+      expect(find.text('Контрольные домены: 1 домен'), findsOneWidget);
+
+      await tester.tap(find.text('Настроить списки'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Настройки'), findsOneWidget);
+      expect(find.text('a.ru\nb.ru'), findsOneWidget);
+      expect(
+        find.textContaining('задаются конфигом сборки'),
+        findsOneWidget,
+        reason: 'флаг обходных советов пользователю не показываем',
+      );
+    });
+
+    testWidgets('изменённый список применяется', (tester) async {
+      await tester.pumpWidget(
+        const DpiCheckerApp(
+          config: CheckerConfig(targets: ['a.ru'], control: ['ya.ru']),
+        ),
+      );
+
+      await tester.tap(find.text('Настроить списки'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.widgetWithText(TextField, 'a.ru'), 'c.ru');
+      await tester.tap(find.text('Сохранить'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Проверяемые домены: 1 домен'), findsOneWidget);
+    });
   });
 }

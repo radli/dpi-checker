@@ -1,0 +1,44 @@
+{
+  "recommendations": {
+    "enabled": true,
+    "includeBypass": false
+  },
+  "targets": [
+    "news.sportbox.ru",
+    "matchtv.ru"
+  ],
+  "control": [
+    "ya.ru",
+    "gosuslugi.ru",
+    "vk.com",
+    "wildberries.ru",
+    "avito.ru",
+    "mos.ru",
+    "rkn.gov.ru",
+    "nalog.gov.ru",
+    "rutube.ru",
+    "kinopoisk.ru"
+  ],
+  "stubMarkers": {
+    "решению роскомнадзора": "заглушка РКН",
+    "решением суда": "заглушка РКН",
+    "blocked by roskomnadzor": "заглушка РКН",
+    "blocked by rkn": "заглушка РКН",
+    "rkn.gov.ru/org/register": "заглушка РКН",
+    "единый реестр": "заглушка РКН"
+  },
+  "dnsTimeoutMs": 5000,
+  "tcpTimeoutMs": 6000,
+  "tlsTimeoutMs": 8000,
+  "httpTimeoutMs": 12000,
+  "attempts": 2,
+  "concurrency": 4,
+  "cooldownSec": 300,
+  "controlDomain": "example.com",
+  "controlUrl": "https://example.com/",
+  "evidence": {
+    "ping": true,
+    "traceroute": true,
+    "collectIpInfo": false
+  }
+}

@@ -1,15 +1,22 @@
+import 'package:dpi_core/dpi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'config/app_config.dart';
 import 'l10n.dart';
 import 'ui/home_page.dart';
 
-void main() {
-  runApp(const DpiCheckerApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final config = await AppConfig.load();
+  runApp(DpiCheckerApp(config: config));
 }
 
 /// Приложение: тёмная тема и переключатель языка RU/EN.
 class DpiCheckerApp extends StatefulWidget {
-  const DpiCheckerApp({super.key});
+  const DpiCheckerApp({this.config = const CheckerConfig(), super.key});
+
+  /// Конфигурация сборки: значения по умолчанию для списков и рекомендаций.
+  final CheckerConfig config;
 
   @override
   State<DpiCheckerApp> createState() => _DpiCheckerAppState();
@@ -17,6 +24,7 @@ class DpiCheckerApp extends StatefulWidget {
 
 class _DpiCheckerAppState extends State<DpiCheckerApp> {
   Locale _locale = const Locale('ru');
+  late CheckerConfig _config = widget.config;
 
   void _toggleLocale() {
     setState(() {
@@ -26,22 +34,33 @@ class _DpiCheckerAppState extends State<DpiCheckerApp> {
     });
   }
 
+  void _setConfig(CheckerConfig value) {
+    setState(() => _config = value);
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings(_locale);
 
-    return MaterialApp(
-      title: 'DPI Checker',
-      debugShowCheckedModeBanner: false,
-      theme: _buildTheme(),
-      locale: _locale,
-      supportedLocales: const [Locale('ru'), Locale('en')],
-      // Без этих делегатов MaterialLocalizations не знает про русский язык
-      // и AppBar падает с «No MaterialLocalizations found».
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      home: StringsScope(
+    // Scope лежат выше MaterialApp: иначе диалоги, открытые поверх него, не
+    // найдут ни строки, ни конфиг.
+    return ConfigScope(
+      config: _config,
+      defaults: widget.config,
+      onConfigChanged: _setConfig,
+      child: StringsScope(
         strings: strings,
-        child: HomePage(onToggleLocale: _toggleLocale),
+        child: MaterialApp(
+          title: 'DPI Checker',
+          debugShowCheckedModeBanner: false,
+          theme: _buildTheme(),
+          locale: _locale,
+          supportedLocales: const [Locale('ru'), Locale('en')],
+          // Без этих делегатов MaterialLocalizations не знает про русский язык
+          // и AppBar падает с «No MaterialLocalizations found».
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: HomePage(onToggleLocale: _toggleLocale),
+        ),
       ),
     );
   }

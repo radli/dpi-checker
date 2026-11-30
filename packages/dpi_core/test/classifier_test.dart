@@ -324,4 +324,46 @@ void main() {
       expect(verdict.isClean, isTrue);
     });
   });
+
+  group('Советы по обходу блокировки', () {
+    Verdict sniVerdict(DpiClassifier classifier) {
+      return classifier.classify(
+        dnsAnomalies: const [],
+        systemAddresses: const ['93.184.216.34'],
+        referenceAddresses: const ['93.184.216.34'],
+        tcpResults: [tcp(ok: true)],
+        tlsResults: [
+          tls(mode: SniMode.real, errorKind: TlsErrorKind.connectionReset),
+          tls(mode: SniMode.random, success: true),
+        ],
+        controlReachable: true,
+        host: 'example.com',
+      );
+    }
+
+    test('по умолчанию советы по обходу скрыты', () {
+      final verdict = sniVerdict(const DpiClassifier());
+      final text = verdict.recommendations.join(' ');
+
+      expect(text, isNot(contains('GoodbyeDPI')));
+      expect(text, isNot(contains('zapret')));
+      expect(text, isNot(contains('VPN')));
+      expect(text, isNot(contains('ECH')));
+      expect(verdict.recommendations, isNotEmpty,
+          reason: 'диагностические советы остаются');
+    });
+
+    test('с includeBypassAdvice обходные советы возвращаются', () {
+      const withBypass = DpiClassifier(includeBypassAdvice: true);
+      final text = sniVerdict(withBypass).recommendations.join(' ');
+
+      expect(text, contains('GoodbyeDPI'));
+      expect(text, contains('VPN'));
+    });
+
+    test('при выключенных рекомендациях список пуст', () {
+      const silent = DpiClassifier(recommendationsEnabled: false);
+      expect(sniVerdict(silent).recommendations, isEmpty);
+    });
+  });
 }

@@ -8,7 +8,9 @@ import 'dart:io';
 import '../model/net_models.dart';
 
 /// Признаки страницы-заглушки российских операторов и фильтров.
-const _blockPageMarkers = <String, String>{
+///
+/// Конфигурация сборки может дополнять этот список — см. [CheckerConfig].
+const defaultBlockPageMarkers = <String, String>{
   'доступ ограничен': 'страница «Доступ ограничен»',
   'доступ к информационному ресурсу ограничен':
       'страница РКН «Доступ ограничен»',
@@ -31,6 +33,7 @@ Future<HttpResult> probeHttp(
   int maxRedirects = 5,
   int bodyLimit = 64 * 1024,
   String? userAgent,
+  Map<String, String> blockPageMarkers = defaultBlockPageMarkers,
 }) async {
   final sw = Stopwatch()..start();
   var current = url;
@@ -75,7 +78,7 @@ Future<HttpResult> probeHttp(
       sw.stop();
       client.close();
 
-      final marker = detectBlockPage(body, headers);
+      final marker = detectBlockPage(body, headers, blockPageMarkers);
 
       return HttpResult(
         url: url,
@@ -146,10 +149,14 @@ Future<String> _readBody(HttpClientResponse response, int limit) async {
 }
 
 /// Ищет в теле ответа признаки страницы-заглушки.
-String? detectBlockPage(String? body, Map<String, String> headers) {
+String? detectBlockPage(
+  String? body,
+  Map<String, String> headers, [
+  Map<String, String> markers = defaultBlockPageMarkers,
+]) {
   if (body == null || body.isEmpty) return null;
   final lower = body.toLowerCase();
-  for (final entry in _blockPageMarkers.entries) {
+  for (final entry in markers.entries) {
     if (lower.contains(entry.key)) return entry.value;
   }
   return null;

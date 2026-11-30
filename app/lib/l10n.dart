@@ -46,6 +46,33 @@ class AppStrings {
   String get evidence => isRu ? 'Доказательства' : 'Evidence';
   String get recommendations => isRu ? 'Что делать' : 'What to do';
 
+  // ── Настройки ───────────────────────────────────────────────────────────
+  String get settingsTitle => isRu ? 'Настройки' : 'Settings';
+  String get resourceLists => isRu ? 'Списки ресурсов' : 'Resource lists';
+  String get targetsLabel => isRu ? 'Проверяемые домены' : 'Targets';
+  String get controlLabel => isRu ? 'Контрольные домены' : 'Control domains';
+  String get onePerLineHint =>
+      isRu ? 'По одному домену в строке' : 'One domain per line';
+  String get editLists => isRu ? 'Настроить списки' : 'Edit lists';
+  String get bypassAdviceNote => isRu
+      ? 'Советы по обходу блокировки задаются конфигом сборки и здесь не меняются.'
+      : 'Bypass advice is set by the build config and cannot be changed here.';
+  String get save => isRu ? 'Сохранить' : 'Save';
+  String get cancel => isRu ? 'Отмена' : 'Cancel';
+  String get resetToDefaults =>
+      isRu ? 'Сбросить к значениям сборки' : 'Reset to build defaults';
+
+  /// Склонение существительного по числу: 1 домен, 2 домена, 5 доменов.
+  String plural(int count, String one, String few, String many) {
+    if (!isRu) return count == 1 ? one : many;
+    final mod100 = count % 100;
+    if (mod100 >= 11 && mod100 <= 14) return many;
+    final mod10 = count % 10;
+    if (mod10 == 1) return one;
+    if (mod10 >= 2 && mod10 <= 4) return few;
+    return many;
+  }
+
   // ── DNS ─────────────────────────────────────────────────────────────────
   String get dnsTitle => isRu ? 'DNS-ответы' : 'DNS answers';
   String get dnsColumnServer => isRu ? 'Резолвер' : 'Resolver';

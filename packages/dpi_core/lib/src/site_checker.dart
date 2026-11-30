@@ -1,6 +1,7 @@
 /// Оркестратор проверки сайта: DNS → TCP → TLS → HTTP → вердикт.
 library;
 
+import 'config/checker_config.dart';
 import 'dns/dns_analyzer.dart';
 import 'dns/dns_resolver.dart';
 import 'dns/doh_resolver.dart';
@@ -34,7 +35,24 @@ class SiteCheckOptions {
     this.controlDomain = 'example.com',
     this.maxAddresses = 3,
     this.probeControl = true,
+    this.blockPageMarkers = defaultBlockPageMarkers,
   });
+
+  /// Параметры из конфига сборки.
+  factory SiteCheckOptions.fromConfig(CheckerConfig config) {
+    return SiteCheckOptions(
+      dnsTimeout: config.dnsTimeout,
+      tcpTimeout: config.tcpTimeout,
+      tlsTimeout: config.tlsTimeout,
+      httpTimeout: config.httpTimeout,
+      controlUrl: config.controlUrl,
+      controlDomain: config.controlDomain,
+      blockPageMarkers: {
+        ...defaultBlockPageMarkers,
+        ...config.stubMarkers,
+      },
+    );
+  }
 
   final Duration dnsTimeout;
   final Duration tcpTimeout;
@@ -64,6 +82,9 @@ class SiteCheckOptions {
 
   /// Проверять ли контрольный сайт.
   final bool probeControl;
+
+  /// Признаки страницы-заглушки: подстрока → название.
+  final Map<String, String> blockPageMarkers;
 }
 
 /// Результат резолвинга через локальный DNS пользователя.
@@ -280,6 +301,7 @@ class SiteChecker {
       final controlHttp = await probeHttp(
         options.controlUrl,
         timeout: const Duration(seconds: 8),
+        blockPageMarkers: options.blockPageMarkers,
       );
       controlReachable = controlHttp.statusCode != null;
     }
@@ -288,8 +310,11 @@ class SiteChecker {
     onProgress?.call(ProbeStage.http, false);
     HttpResult? httpResult;
     if (tlsOk || connected.isNotEmpty) {
-      httpResult =
-          await probeHttp(uri.toString(), timeout: options.httpTimeout);
+      httpResult = await probeHttp(
+        uri.toString(),
+        timeout: options.httpTimeout,
+        blockPageMarkers: options.blockPageMarkers,
+      );
       final ok = httpResult.statusCode != null &&
           httpResult.statusCode! < 400 &&
           httpResult.blockPageMarker == null;

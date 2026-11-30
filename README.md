@@ -151,6 +151,45 @@ dpi-checker/
 
 ---
 
+## Конфигурация сборки
+
+Значения по умолчанию лежат в `app/assets/config/default_config.json` и попадают
+в сборку как ресурс. Пользователю файл не показывается: свой набор значений
+задаётся в репозитории, а в интерфейсе редактируются только списки доменов.
+
+```jsonc
+{
+  "recommendations": {
+    "enabled": true,
+    // Показывать ли советы «как обойти блокировку» (фрагментация TLS, ECH,
+    // VPN, смена DNS). По умолчанию выключено: для техподдержки передавать
+    // пользователям способы обхода небезопасно. В интерфейсе флага нет.
+    "includeBypass": false
+  },
+  "targets": ["news.sportbox.ru", "matchtv.ru"],   // что проверять
+  "control": ["ya.ru", "vk.com", "avito.ru"],       // контрольная группа
+  "stubMarkers": { "единый реестр": "заглушка РКН" },
+  "dnsTimeoutMs": 5000, "tcpTimeoutMs": 6000,
+  "tlsTimeoutMs": 8000, "httpTimeoutMs": 12000,
+  "attempts": 2, "concurrency": 4, "cooldownSec": 300,
+  "controlDomain": "example.com", "controlUrl": "https://example.com/",
+  "evidence": { "ping": true, "traceroute": true, "collectIpInfo": false }
+}
+```
+
+Что происходит при разных значениях:
+
+| Ключ | Эффект |
+|---|---|
+| `recommendations.enabled: false` | Рекомендаций нет вообще |
+| `recommendations.includeBypass: false` | Остаются только диагностические советы: обратиться к оператору, проверить роутер, приложить отчёт |
+| `targets` / `control` | Списки доменов по умолчанию; в приложении их можно поправить |
+| `stubMarkers` | Дополнительные признаки страницы-заглушки поверх встроенных |
+| `cooldownSec` | Пауза между проверками, чтобы не провоцировать защиту от DDoS |
+| `evidence.collectIpInfo` | Сбор внешнего IP/оператора/ASN для жалобы — выключен по умолчанию, сторонний сервис увидит адрес пользователя |
+
+---
+
 ## Разработка
 
 ```bash

@@ -3,8 +3,14 @@ import 'package:flutter/foundation.dart';
 
 /// Состояние проверки: прогресс по этапам и результат.
 class CheckController extends ChangeNotifier {
-  CheckController({SiteChecker? checker})
-      : _checker = checker ?? const SiteChecker();
+  CheckController({required CheckerConfig config})
+      : _checker = SiteChecker(
+          options: SiteCheckOptions.fromConfig(config),
+          classifier: DpiClassifier(
+            recommendationsEnabled: config.recommendationsEnabled,
+            includeBypassAdvice: config.includeBypassAdvice,
+          ),
+        );
 
   final SiteChecker _checker;
 

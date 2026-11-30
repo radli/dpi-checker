@@ -2,9 +2,11 @@ import 'package:dpi_core/dpi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../config/app_config.dart';
 import '../l10n.dart';
 import '../state/check_controller.dart';
 import 'result_view.dart';
+import 'settings_screen.dart';
 import 'stage_ladder.dart';
 
 /// Главный экран: поле адреса, кнопка проверки и результат.
@@ -20,13 +22,28 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   final TextEditingController _url = TextEditingController(text: 'example.com');
-  final CheckController _controller = CheckController();
+
+  /// Контроллер пересоздаётся, если изменился конфиг: в него попадают
+  /// таймауты, маркеры заглушек и правила показа рекомендаций.
+  CheckController? _controller;
+  CheckerConfig? _appliedConfig;
   bool _copied = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final config = ConfigScope.of(context).config;
+    if (_controller == null || _appliedConfig != config) {
+      _controller?.dispose();
+      _controller = CheckController(config: config);
+      _appliedConfig = config;
+    }
+  }
 
   @override
   void dispose() {
     _url.dispose();
-    _controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
@@ -34,11 +51,11 @@ class _HomePageState extends State<HomePage> {
     final input = _url.text.trim();
     if (input.isEmpty) return;
     FocusScope.of(context).unfocus();
-    await _controller.run(input);
+    await _controller!.run(input);
   }
 
   Future<void> _copyReport() async {
-    final result = _controller.result;
+    final result = _controller?.result;
     if (result == null) return;
     await Clipboard.setData(ClipboardData(text: buildReport(result)));
     if (!mounted) return;
@@ -94,15 +111,17 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(width: 10),
                 FilledButton.icon(
-                  onPressed: _controller.running ? null : _run,
-                  icon: _controller.running
+                  onPressed: _controller?.running ?? false ? null : _run,
+                  icon: (_controller?.running ?? false)
                       ? const SizedBox(
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.search),
-                  label: Text(_controller.running ? s.checking : s.checkButton),
+                  label: Text((_controller?.running ?? false)
+                      ? s.checking
+                      : s.checkButton),
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
@@ -113,21 +132,28 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
             const SizedBox(height: 16),
+            _ResourceListsCard(
+              onEdit: () => showSettings(
+                context,
+                ConfigScope.of(context).defaults,
+              ),
+            ),
+            const SizedBox(height: 16),
             AnimatedBuilder(
-              animation: _controller,
+              animation: _controller!,
               builder: (context, _) {
-                final result = _controller.result;
+                final result = _controller?.result;
 
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_controller.error != null)
+                    if (_controller!.error != null)
                       Card(
                         color: theme.colorScheme.errorContainer,
                         child: Padding(
                           padding: const EdgeInsets.all(16),
                           child: Text(
-                            '${s.invalidInput}\n${_controller.error}',
+                            '${s.invalidInput}\n${_controller!.error}',
                             style: theme.textTheme.bodyMedium,
                           ),
                         ),
@@ -149,8 +175,8 @@ class _HomePageState extends State<HomePage> {
                             const SizedBox(height: 8),
                             StageLadder(
                               stages: result?.stages ?? const [],
-                              currentStage: _controller.currentStage,
-                              running: _controller.running,
+                              currentStage: _controller!.currentStage,
+                              running: _controller!.running,
                             ),
                           ],
                         ),
@@ -262,4 +288,53 @@ String buildReport(SiteCheckResult result) {
   }
 
   return buffer.toString();
+}
+
+/// Карточка со списками доменов: сколько настроено и кнопка правки.
+class _ResourceListsCard extends StatelessWidget {
+  const _ResourceListsCard({required this.onEdit});
+
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final theme = Theme.of(context);
+    final config = ConfigScope.of(context).config;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              s.resourceLists,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${s.targetsLabel}: ${config.targets.length} '
+              '${s.plural(config.targets.length, 'домен', 'домена', 'доменов')}',
+              style: theme.textTheme.bodySmall,
+            ),
+            Text(
+              '${s.controlLabel}: ${config.control.length} '
+              '${s.plural(config.control.length, 'домен', 'домена', 'доменов')}',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: onEdit,
+              icon: const Icon(Icons.tune),
+              label: Text(s.editLists),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

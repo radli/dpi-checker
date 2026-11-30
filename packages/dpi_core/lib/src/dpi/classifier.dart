@@ -5,9 +5,33 @@ import '../model/dns_models.dart';
 import '../model/net_models.dart';
 import '../model/verdict.dart';
 
+/// Совет с пометкой, является ли он способом обойти блокировку.
+///
+/// Обходные советы (фрагментация TLS, ECH, VPN, смена DNS) по умолчанию не
+/// показываются: передавать пользователям способы обхода для техподдержки
+/// небезопасно. Диагностические советы — обращение к оператору, проверка
+/// роутера, приложение отчёта — остаются всегда.
+class Advice {
+  const Advice(this.text, {this.bypass = false});
+
+  final String text;
+
+  /// true — совет о том, как обойти блокировку.
+  final bool bypass;
+}
+
 /// Классификатор: наблюдения → вердикт.
 class DpiClassifier {
-  const DpiClassifier();
+  const DpiClassifier({
+    this.recommendationsEnabled = true,
+    this.includeBypassAdvice = false,
+  });
+
+  /// Показывать ли рекомендации вообще.
+  final bool recommendationsEnabled;
+
+  /// Показывать ли советы о способах обхода блокировки.
+  final bool includeBypassAdvice;
 
   /// Удостоверяющие центры, которыми в РФ подписывают перехваченный трафик.
   static const _mitmIssuers = <String>[
@@ -459,17 +483,21 @@ class DpiClassifier {
   /// Советы по вердикту и по всем критическим находкам.
   ///
   /// Если домен заблокирован и на уровне DNS, и по SNI, нужны оба совета —
-  /// смена DNS не поможет против фильтрации по имени.
+  /// смена DNS не поможет против фильтрации по имени. Обходные советы
+  /// отсеиваются по [includeBypassAdvice].
   List<String> _recommendAll({
     required BlockKind kind,
     required Set<BlockKind> criticalKinds,
     required bool dnsBroken,
   }) {
+    if (!recommendationsEnabled) return const [];
+
     final out = <String>[];
     void add(BlockKind candidate) {
-      for (final recommendation
-          in _recommend(candidate, dnsBroken: dnsBroken)) {
-        if (!out.contains(recommendation)) out.add(recommendation);
+      for (final advice in _recommend(candidate, dnsBroken: dnsBroken)) {
+        if (advice.bypass && !includeBypassAdvice) continue;
+        if (out.contains(advice.text)) continue;
+        out.add(advice.text);
       }
     }
 
@@ -527,55 +555,111 @@ class DpiClassifier {
     }
   }
 
-  List<String> _recommend(BlockKind kind, {required bool dnsBroken}) {
+  List<Advice> _recommend(BlockKind kind, {required bool dnsBroken}) {
     switch (kind) {
       case BlockKind.dnsBlocked:
       case BlockKind.dnsHijacked:
-        return [
-          'Смените DNS на зашифрованный (DoH/DoT): 77.88.8.8 или 195.46.39.39 '
-              '(Яндекс), 1.1.1.1, 8.8.8.8.',
-          'Проверьте, не подменяет ли ответы ваш роутер или провайдер.',
+        return const [
+          Advice(
+            'Смените DNS на зашифрованный (DoH/DoT): 77.88.8.8 или 195.46.39.39 '
+            '(Яндекс), 1.1.1.1, 8.8.8.8.',
+            bypass: true,
+          ),
+          Advice('Проверьте, не подменяет ли ответы ваш роутер или провайдер.'),
+          Advice(
+            'Обратитесь к оператору связи: приложите отчёт о проверке и '
+            'зафиксируйте номер заявки.',
+          ),
         ];
       case BlockKind.inconclusive:
         if (dnsBroken) {
-          return [
-            'Проверьте Private DNS (Android): если он включён, отключите его или '
-                'укажите доступный сервер (например, dns.yandex.net).',
-            'Откройте любой сайт в браузере: если он работает, а приложение — нет, '
-                'то у браузера включён собственный DoH, а системный DNS не работает.',
-            'Перезапустите сеть или VPN: нередко DNS поднимается после этого.',
+          return const [
+            Advice(
+              'Проверьте Private DNS (Android): если он включён, отключите его или '
+              'укажите доступный сервер (например, dns.yandex.net).',
+            ),
+            Advice(
+              'Откройте любой сайт в браузере: если он работает, а приложение — нет, '
+              'то у браузере включён собственный DoH, а системный DNS не работает.',
+            ),
+            Advice(
+                'Перезапустите сеть или VPN: нередко DNS поднимается после этого.'),
           ];
         }
-        return [
-          'Эталонные DoH-резолверы Cloudflare и Google в некоторых странах '
-              'заблокированы — попробуйте Яндекс DNS (77.88.8.8).',
-          'Повторите проверку в другой сети: домашний интернет и мобильный '
-              'интернет ведут себя по-разному.',
+        return const [
+          Advice(
+            'Эталонные DoH-резолверы Cloudflare и Google в некоторых странах '
+            'заблокированы — попробуйте Яндекс DNS (77.88.8.8).',
+            bypass: true,
+          ),
+          Advice(
+            'Повторите проверку в другой сети: домашний интернет и мобильный '
+            'интернет ведут себя по-разному.',
+          ),
         ];
       case BlockKind.sniBlocked:
-        return [
-          'Помогает фрагментация TLS (GoodbyeDPI, zapret, ByeDPI) — она скрывает имя домена.',
-          'Надёжнее — VPN/прокси с шифрованием имени (ECH).',
+        return const [
+          Advice(
+            'Помогает фрагментация TLS (GoodbyeDPI, zapret, ByeDPI) — она скрывает имя домена.',
+            bypass: true,
+          ),
+          Advice('Надёжнее — VPN/прокси с шифрованием имени (ECH).',
+              bypass: true),
+          Advice(
+            'Фильтруют именно по имени домена: соединение устанавливается, а '
+            'рукопожатие срывается только с настоящим именем. Приложите отчёт о '
+            'проверке к обращению в оператора связи.',
+          ),
         ];
       case BlockKind.rstInjected:
-        return [
-          'Пробуйте ByeDPI/GoodbyeDPI/zapret: они меняют картину трафика так, чтобы RST-инъекция не срабатывала.',
-          'Как запасной вариант — VPN или прокси.',
+        return const [
+          Advice(
+            'Пробуйте ByeDPI/GoodbyeDPI/zapret: они меняют картину трафика так, чтобы RST-инъекция не срабатывала.',
+            bypass: true,
+          ),
+          Advice('Как запасной вариант — VPN или прокси.', bypass: true),
+          Advice(
+            'Соединение сбрасывается на стороне оператора — приложите отчёт о '
+            'проверке к обращению в оператора связи.',
+          ),
         ];
       case BlockKind.blockPage:
-        return [
-          'Заглушку отдаёт оператор — смените DNS или используйте зашифрованный DNS.',
-          'Проверьте домен в разных сетях (домашний интернет / мобильный).',
+        return const [
+          Advice(
+            'Заглушку отдаёт оператор — смените DNS или используйте зашифрованный DNS.',
+            bypass: true,
+          ),
+          Advice(
+              'Проверьте домен в разных сетях (домашний интернет / мобильный).'),
+          Advice(
+            'Приложите отчёт о проверке к обращению в оператора связи — он подходит '
+            'и для обращения в Роскомнадзор.',
+          ),
         ];
       case BlockKind.mitm:
-        return [
-          'Сертификат выдан государственным УЦ — трафик вскрывается. Используйте HTTPS-фиксацию в браузере или отключите её.',
-          'Убедитесь, что на устройстве нет подозрительных корневых сертификатов.',
+        return const [
+          Advice(
+            'Сертификат выдан государственным УЦ — трафик вскрывается. Используйте '
+            'HTTPS-фиксацию в браузере или отключите её.',
+            bypass: true,
+          ),
+          Advice(
+              'Убедитесь, что на устройстве нет подозрительных корневых сертификатов.'),
+          Advice(
+            'Сообщите о подмене оператору связи и приложите отчёт о проверке.',
+          ),
         ];
       case BlockKind.ipBlocked:
-        return [
-          'Блокируется адрес — смените DNS, чтобы получить другой IP того же сайта.',
-          'Или используйте VPN/прокси.',
+        return const [
+          Advice(
+            'Блокируется адрес — смените DNS, чтобы получить другой IP того же сайта.',
+            bypass: true,
+          ),
+          Advice('Или используйте VPN/прокси.', bypass: true),
+          Advice(
+            'Обратитесь к оператору связи с отчётом о проверке: по адресу фильтруют '
+            'на стороне сети.',
+          ),
         ];
       default:
         return const [];

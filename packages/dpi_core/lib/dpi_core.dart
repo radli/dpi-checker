@@ -4,6 +4,7 @@
 /// `dart test` и переиспользуется на всех платформах.
 library;
 
+export 'src/config/checker_config.dart';
 export 'src/dns/dns_analyzer.dart';
 export 'src/dns/dns_message.dart';
 export 'src/dns/dns_resolver.dart';
