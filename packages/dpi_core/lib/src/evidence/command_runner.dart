@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'console_encoding.dart';
 import 'evidence_models.dart';
 
 /// Какая операционная система запустила приложение.
@@ -368,21 +369,19 @@ class CommandRunner {
       // сбора улик.
       await process.stdin.close();
 
-      final stdoutBuffer = StringBuffer();
-      final stderrBuffer = StringBuffer();
-      final outDone = process.stdout
-          .transform(const SystemEncoding().decoder)
-          .forEach(stdoutBuffer.write);
-      final errDone = process.stderr
-          .transform(const SystemEncoding().decoder)
-          .forEach(stderrBuffer.write);
+      // Байты собираем как есть: кодировку вывода решаем при разборе —
+      // на Windows консольные утилиты пишут не в UTF-8.
+      final stdoutBytes = <int>[];
+      final stderrBytes = <int>[];
+      final outDone = process.stdout.forEach(stdoutBytes.addAll);
+      final errDone = process.stderr.forEach(stderrBytes.addAll);
 
       final running = process;
       final exitCode = await running.exitCode.timeout(
         limit,
         onTimeout: () {
           // Команда не уложилась — убиваем её, иначе она останется висеть.
-          running.kill(ProcessSignal.sigkill);
+          unawaited(_kill(running));
           return -1;
         },
       );
@@ -392,8 +391,8 @@ class CommandRunner {
       );
       sw.stop();
 
-      final stdout = stdoutBuffer.toString();
-      final stderr = stderrBuffer.toString();
+      final stdout = decodeConsoleOutput(stdoutBytes);
+      final stderr = decodeConsoleOutput(stderrBytes);
       final combined = [
         if (stdout.trim().isNotEmpty) stdout.trimRight(),
         if (stderr.trim().isNotEmpty) stderr.trimRight(),
@@ -431,29 +430,68 @@ class CommandRunner {
       return CommandOutcome(
         source: EvidenceSource.failed,
         output: '',
-        error: 'Не удалось запустить «${command.executable}»: ${e.message}',
+        error: _startError(command, e),
         duration: sw.elapsed,
       );
     } on TimeoutException catch (e) {
       sw.stop();
-      process?.kill(ProcessSignal.sigkill);
+      unawaited(_kill(process));
       return CommandOutcome(
         source: EvidenceSource.failed,
         output: '',
-        error: '${e.message ?? 'Превышено время ожидания'} '
+        error: '${_withoutDartPaths(e.message ?? 'Превышено время ожидания')} '
             '(${command.timeoutLabel})',
         duration: sw.elapsed,
       );
     } catch (e) {
       sw.stop();
-      process?.kill(ProcessSignal.sigkill);
+      unawaited(_kill(process));
       return CommandOutcome(
         source: EvidenceSource.failed,
         output: '',
-        error: '$e',
+        error: _withoutDartPaths('$e'),
         duration: sw.elapsed,
       );
     }
+  }
+
+  /// Текст ошибки запуска — понятный пользователю, без служебных путей.
+  ///
+  /// В `ProcessException` на Windows попадает путь к исходникам Dart
+  /// (`.../dart/runtime/bin/process_win.cc:593`). Пользователю он ничего не
+  /// говорит: заменяем его объяснением, что делать.
+  static String _startError(DiagnosticCommand command, ProcessException e) {
+    final message = _withoutDartPaths(e.message);
+
+    // Windows: ERROR_FILE_NOT_FOUND (2) и ERROR_PATH_NOT_FOUND (3).
+    if (e.errorCode == 2 || e.errorCode == 3 || _isMissingProgram(message)) {
+      return 'Программа «${command.executable}» не найдена в системе: '
+          'установите её или добавьте её каталог в PATH — либо выполните '
+          'команду вручную.';
+    }
+
+    return 'Не удалось запустить «${command.executable}»: $message';
+  }
+
+  /// Убирает служебный хвост `(at .../file.dart:123)` из текста ошибки.
+  static String _withoutDartPaths(String message) {
+    return message.replaceAll(RegExp(r'\s*\(at [^)]*\)'), '').trim();
+  }
+
+  /// Нет ли программы в системе — по тексту ошибки.
+  static bool _isMissingProgram(String message) {
+    final lower = message.toLowerCase();
+    return lower.contains('не удается найти') ||
+        lower.contains('не найден') ||
+        lower.contains('no such file') ||
+        lower.contains('cannot find') ||
+        lower.contains('not recognized');
+  }
+
+  /// Останавливает процесс.
+  static Future<void> _kill(Process? process) async {
+    if (process == null) return;
+    process.kill(ProcessSignal.sigkill);
   }
 }
 

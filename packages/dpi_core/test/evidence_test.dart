@@ -508,4 +508,71 @@ void main() {
       expect(updated.items.single.outcome.output, 'новое');
     });
   });
+
+  group('Запуск команд', () {
+    test('нет программы — понятное сообщение без служебных путей', () async {
+      final outcome = await const CommandRunner().run(
+        const DiagnosticCommand(
+          tool: EvidenceTool.tls,
+          label: 'openssl',
+          executable: 'no-such-program-dpi-checker',
+          arguments: ['-x'],
+        ),
+      );
+
+      expect(outcome.source, EvidenceSource.failed);
+      expect(outcome.error, contains('не найдена в системе'));
+      expect(
+        outcome.error,
+        isNot(contains('(at ')),
+        reason: 'служебный путь исходников Dart пользователю не нужен',
+      );
+      expect(outcome.error, isNot(contains('process_win.cc')));
+    });
+
+    test('вывод команды читается как есть', () async {
+      final outcome = await const CommandRunner().run(
+        const DiagnosticCommand(
+          tool: EvidenceTool.ping,
+          label: 'echo',
+          executable: 'echo',
+          arguments: ['привет'],
+        ),
+      );
+
+      expect(outcome.source, EvidenceSource.automatic);
+      expect(outcome.output, contains('привет'));
+    });
+  });
+
+  group('Кодировки вывода', () {
+    test('русский текст в CP866 читается как кириллица', () {
+      // «Привет» в кодовой странице 866 (консоль русской Windows).
+      const bytes = [0x8F, 0xB0, 0xA8, 0xA2, 0xA5, 0xB2];
+
+      expect(decodeConsoleOutput(bytes), 'Привет');
+    });
+
+    test('русский текст в CP1251 читается как кириллица', () {
+      // «Привет» в кодовой странице 1251 (системная, ANSI).
+      const bytes = [0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2];
+
+      expect(decodeConsoleOutput(bytes), 'Привет');
+    });
+
+    test('латинский вывод не превращается в кириллицу', () {
+      final bytes = [
+        ...'HTTP/1.1 307 Temporary Redirect'.codeUnits,
+      ];
+
+      expect(
+        decodeConsoleOutput(bytes),
+        'HTTP/1.1 307 Temporary Redirect',
+      );
+    });
+
+    test('пустой вывод остаётся пустым', () {
+      expect(decodeConsoleOutput(const []), '');
+    });
+  });
 }

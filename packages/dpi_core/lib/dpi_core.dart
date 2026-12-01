@@ -15,6 +15,7 @@ export 'src/dns/system_resolver.dart';
 export 'src/dpi/classifier.dart';
 export 'src/evidence/command_runner.dart';
 export 'src/evidence/complaint_builder.dart';
+export 'src/evidence/console_encoding.dart';
 export 'src/evidence/evidence_models.dart';
 export 'src/evidence/ip_info_collector.dart';
 export 'src/evidence/report_builder.dart';
