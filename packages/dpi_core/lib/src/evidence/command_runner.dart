@@ -32,7 +32,8 @@ enum HostPlatform {
 /// Команды подбираются под ОС: у Windows свои флаги ping и свой tracert, на
 /// macOS и Linux — другие. Отдельная важная деталь: на macOS `traceroute`
 /// требует прав администратора, а на Android системных утилит нет вовсе —
-/// там улики собираются только вручную, и мы честно об этом говорим.
+/// там замеры делает сам приложение (см. `ProbeEvidenceCollector`), и
+/// командами этот класс не занимается.
 class EvidenceCommandBuilder {
   const EvidenceCommandBuilder({
     this.platform = HostPlatform.windows,
@@ -51,7 +52,12 @@ class EvidenceCommandBuilder {
   /// для HTTP добавляется второй запрос: напрямую по этому адресу, но с
   /// настоящим SNI и заголовком Host. Разница ответов показывает, фильтруют
   /// ли по имени или по адресу.
+  ///
+  /// На платформах без системных утилит список пустой: замеры снимают пробы
+  /// приложения, а не внешние программы.
   List<DiagnosticCommand> forHost(String host, {String? referenceAddress}) {
+    if (!hasSystemUtilities(platform)) return const [];
+
     final commands = <DiagnosticCommand>[
       _ping(host),
       _traceroute(host),
@@ -66,6 +72,18 @@ class EvidenceCommandBuilder {
     }
     return commands;
   }
+
+  /// Есть ли в системе программы для сбора улик.
+  ///
+  /// На Android их нет: `ping`, `traceroute`, `nslookup`, `openssl` и `curl`
+  /// в системе отсутствуют, и запустить их неоткуда.
+  static bool hasSystemUtilities(HostPlatform platform) => switch (platform) {
+        HostPlatform.windows ||
+        HostPlatform.macos ||
+        HostPlatform.linux =>
+          true,
+        HostPlatform.android || HostPlatform.unknown => false,
+      };
 
   DiagnosticCommand _ping(String host) {
     switch (platform) {
@@ -92,13 +110,9 @@ class EvidenceCommandBuilder {
         );
       case HostPlatform.android:
       case HostPlatform.unknown:
-        return DiagnosticCommand(
-          tool: EvidenceTool.ping,
-          label: 'ping (4 пакета)',
-          executable: 'ping',
-          arguments: ['-c', '4', '-W', '5', host],
-          note: 'На Android системной утилиты ping нет: выполните команду '
-              'в терминале и вставьте вывод вручную.',
+        // Сюда не попадаем: на этих платформах команды не строятся вовсе.
+        throw UnsupportedError(
+          'На $platform системных утилит нет — замеры снимают пробы приложения.',
         );
     }
   }
@@ -132,13 +146,9 @@ class EvidenceCommandBuilder {
         );
       case HostPlatform.android:
       case HostPlatform.unknown:
-        return DiagnosticCommand(
-          tool: EvidenceTool.traceroute,
-          label: 'traceroute',
-          executable: 'traceroute',
-          arguments: ['-n', '-w', '5', host],
-          note: 'На Android системной утилиты traceroute нет: выполните '
-              'команду в терминале и вставьте вывод вручную.',
+        // Сюда не попадаем: на этих платформах команды не строятся вовсе.
+        throw UnsupportedError(
+          'На $platform системных утилит нет — замеры снимают пробы приложения.',
         );
     }
   }
@@ -164,13 +174,9 @@ class EvidenceCommandBuilder {
         );
       case HostPlatform.android:
       case HostPlatform.unknown:
-        return DiagnosticCommand(
-          tool: EvidenceTool.dns,
-          label: 'nslookup (системный DNS)',
-          executable: 'nslookup',
-          arguments: ['-timeout=5', host],
-          note: 'На Android системной утилиты нет: выполните в терминале и '
-              'вставьте вывод вручную.',
+        // Сюда не попадаем: на этих платформах команды не строятся вовсе.
+        throw UnsupportedError(
+          'На $platform системных утилит нет — замеры снимают пробы приложения.',
         );
     }
   }
@@ -198,13 +204,9 @@ class EvidenceCommandBuilder {
         );
       case HostPlatform.android:
       case HostPlatform.unknown:
-        return DiagnosticCommand(
-          tool: EvidenceTool.dns,
-          label: 'nslookup (публичный DNS 1.1.1.1)',
-          executable: 'nslookup',
-          arguments: ['-timeout=5', host, '1.1.1.1'],
-          note: 'На Android системной утилиты нет: выполните в терминале и '
-              'вставьте вывод вручную.',
+        // Сюда не попадаем: на этих платформах команды не строятся вовсе.
+        throw UnsupportedError(
+          'На $platform системных утилит нет — замеры снимают пробы приложения.',
         );
     }
   }
@@ -255,19 +257,9 @@ class EvidenceCommandBuilder {
         );
       case HostPlatform.android:
       case HostPlatform.unknown:
-        return DiagnosticCommand(
-          tool: EvidenceTool.tls,
-          label: 'TLS/SNI (openssl, настоящее имя)',
-          executable: 'openssl',
-          arguments: [
-            's_client',
-            '-connect',
-            '$target:443',
-            '-servername',
-            host,
-          ],
-          note: 'На Android системной утилиты нет: выполните в терминале и '
-              'вставьте вывод вручную.',
+        // Сюда не попадаем: на этих платформах команды не строятся вовсе.
+        throw UnsupportedError(
+          'На $platform системных утилит нет — замеры снимают пробы приложения.',
         );
     }
   }
@@ -303,6 +295,13 @@ class EvidenceCommandBuilder {
       );
     }
 
+    if (!hasSystemUtilities(platform)) {
+      // Сюда не попадаем: на этих платформах команды не строятся вовсе.
+      throw UnsupportedError(
+        'На $platform системных утилит нет — замеры снимают пробы приложения.',
+      );
+    }
+
     return DiagnosticCommand(
       tool: EvidenceTool.tls,
       label: 'TLS/SNI (openssl, нейтральное имя)',
@@ -323,7 +322,7 @@ class EvidenceCommandBuilder {
     switch (platform) {
       case HostPlatform.windows:
         return DiagnosticCommand(
-          tool: EvidenceTool.curl,
+          tool: EvidenceTool.http,
           label: 'HTTP HEAD (системный DNS)',
           executable: 'curl',
           arguments: ['-sS', '-I', '--max-time', '10', 'https://$host/'],
@@ -331,27 +330,23 @@ class EvidenceCommandBuilder {
       case HostPlatform.macos:
       case HostPlatform.linux:
         return DiagnosticCommand(
-          tool: EvidenceTool.curl,
+          tool: EvidenceTool.http,
           label: 'HTTP HEAD (системный DNS)',
           executable: 'curl',
           arguments: ['-sS', '-I', '--max-time', '10', 'https://$host/'],
         );
       case HostPlatform.android:
       case HostPlatform.unknown:
-        return DiagnosticCommand(
-          tool: EvidenceTool.curl,
-          label: 'HTTP HEAD (системный DNS)',
-          executable: 'curl',
-          arguments: ['-sS', '-I', '--max-time', '10', 'https://$host/'],
-          note: 'На Android системной утилиты curl нет: выполните в терминале '
-              'и вставьте вывод вручную.',
+        // Сюда не попадаем: на этих платформах команды не строятся вовсе.
+        throw UnsupportedError(
+          'На $platform системных утилит нет — замеры снимают пробы приложения.',
         );
     }
   }
 
   DiagnosticCommand _curlViaAddress(String host, String address) {
     return DiagnosticCommand(
-      tool: EvidenceTool.curl,
+      tool: EvidenceTool.http,
       label: 'HTTP HEAD (по адресу $address из эталонного DNS)',
       executable: 'curl',
       arguments: [
@@ -460,6 +455,9 @@ class CommandRunner {
         output: '',
         error: _startError(command, e),
         duration: sw.elapsed,
+        missingProgram: _isMissingProgram(_withoutDartPaths(e.message)) ||
+            e.errorCode == 2 ||
+            e.errorCode == 3,
       );
     } on TimeoutException catch (e) {
       sw.stop();
@@ -501,11 +499,6 @@ class CommandRunner {
     return 'Не удалось запустить «${command.executable}»: $message';
   }
 
-  /// Убирает служебный хвост `(at .../file.dart:123)` из текста ошибки.
-  static String _withoutDartPaths(String message) {
-    return message.replaceAll(RegExp(r'\s*\(at [^)]*\)'), '').trim();
-  }
-
   /// Нет ли программы в системе — по тексту ошибки.
   static bool _isMissingProgram(String message) {
     final lower = message.toLowerCase();
@@ -514,6 +507,11 @@ class CommandRunner {
         lower.contains('no such file') ||
         lower.contains('cannot find') ||
         lower.contains('not recognized');
+  }
+
+  /// Убирает служебный хвост `(at .../file.dart:123)` из текста ошибки.
+  static String _withoutDartPaths(String message) {
+    return message.replaceAll(RegExp(r'\s*\(at [^)]*\)'), '').trim();
   }
 
   /// Останавливает процесс.

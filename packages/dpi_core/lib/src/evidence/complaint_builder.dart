@@ -170,7 +170,7 @@ class ComplaintBuilder {
     _writeFacts(buffer, result, verdict, host, unavailableHosts);
     _writeNetwork(buffer, ipInfo, applicant, result.checkedAt);
     _writeEvidence(buffer, evidence);
-    _writeAsk(buffer, target);
+    _writeAsk(buffer, target, evidence);
     _writeClosing(buffer, applicant);
 
     return buffer.toString();
@@ -380,9 +380,28 @@ class ComplaintBuilder {
       return;
     }
 
+    final facts = _AttachmentFacts(evidence);
+
     buffer
       ..writeln('3. Результаты технических проверок')
       ..writeln();
+
+    // На Android замеры снимает само приложение: системных утилит там нет.
+    // Адресату это надо сказать прямо — иначе он будет ждать вывод ping и
+    // трассировки, которого не существует.
+    if (facts.hasProbes) {
+      buffer
+        ..writeln('Замеры выполнены самим приложением: системных '
+            'диагностических утилит на устройстве нет.')
+        ..writeln();
+      if (!facts.hasTraceroute) {
+        buffer
+          ..writeln('Трассировка маршрута не выполнялась: она требует '
+              'управления TTL в сыром сокете, что на телефоне возможно только '
+              'с правами root.')
+          ..writeln();
+      }
+    }
 
     for (final tool in EvidenceTool.values) {
       final items = evidence.byTool(tool);
@@ -392,19 +411,34 @@ class ComplaintBuilder {
       buffer.writeln('--- ${tool.title} ---');
       for (final item in usable) {
         buffer
-          ..writeln(item.command.label)
-          ..writeln(item.outcome.output)
-          ..writeln();
+          ..writeln('${item.task.sourceTitle}: ${item.sourceLine}')
+          ..writeln(item.label)
+          ..writeln(item.outcome.output);
+        // Примечание к пробе объясняет адресату, чем именно мерили: у
+        // команды это подсказка пользователю, а в письме она лишняя.
+        if (item.task is AppProbe && item.note != null) {
+          buffer.writeln('Примечание: ${item.note}');
+        }
+        buffer.writeln();
       }
     }
 
+    final attachments = <String>[
+      'отчёт о проверке',
+      'скриншот ошибки в браузере',
+      if (facts.routeLine != null) facts.routeLine!,
+      if (facts.probeLine != null) facts.probeLine!,
+    ];
     buffer
-      ..writeln('Приложения: отчёт о проверке, скриншот ошибки в браузере, '
-          'вывод ping и трассировки.')
+      ..writeln('Приложения: ${attachments.join(', ')}.')
       ..writeln();
   }
 
-  void _writeAsk(StringBuffer buffer, ComplaintTarget target) {
+  void _writeAsk(
+    StringBuffer buffer,
+    ComplaintTarget target,
+    EvidenceBundle? evidence,
+  ) {
     buffer.writeln('4. Просьба');
     buffer.writeln();
 
@@ -435,14 +469,25 @@ class ComplaintBuilder {
         );
     }
 
+    // Список приложений должен соответствовать тому, что действительно
+    // собрано: на Android вывода ping и трассировки не будет, и обещать его
+    // в письме нельзя.
+    final facts = _AttachmentFacts(evidence);
+
     buffer
       ..writeln()
       ..writeln('Приложения:')
       ..writeln('- отчёт о результатах проверки;')
-      ..writeln('- скриншот ошибки при обращении к ресурсу в браузере;')
-      ..writeln('- вывод ping и трассировки маршрута;')
-      ..writeln('- результаты проверки DNS и TLS.');
-    buffer.writeln();
+      ..writeln('- скриншот ошибки при обращении к ресурсу в браузере;');
+    if (facts.routeLine != null) {
+      buffer.writeln('- ${facts.routeLine};');
+    }
+    if (facts.probeLine != null) {
+      buffer.writeln('- ${facts.probeLine};');
+    }
+    buffer
+      ..writeln('- результаты проверки DNS и TLS.')
+      ..writeln();
   }
 
   void _writeClosing(StringBuffer buffer, ApplicantDetails applicant) {
@@ -450,4 +495,52 @@ class ComplaintBuilder {
       ..writeln('С уважением,')
       ..writeln(applicant.nameOrPlaceholder());
   }
+}
+
+/// Что можно честно назвать в списке приложений.
+///
+/// На Android системных утилит нет, поэтому вывода `ping` и трассировки не
+/// будет: обещать в письме файл, которого не существует, — значит сразу
+/// получить вопрос «а где он?».
+class _AttachmentFacts {
+  factory _AttachmentFacts(EvidenceBundle? evidence) {
+    final items = evidence?.items ?? const <EvidenceItem>[];
+    return _AttachmentFacts._(
+      hasPing: items.any(
+        (i) => i.tool == EvidenceTool.ping && i.outcome.isUsable,
+      ),
+      hasTraceroute: items.any(
+        (i) => i.tool == EvidenceTool.traceroute && i.outcome.isUsable,
+      ),
+      hasProbes: items.any((i) => i.task is AppProbe),
+    );
+  }
+
+  const _AttachmentFacts._({
+    required this.hasPing,
+    required this.hasTraceroute,
+    required this.hasProbes,
+  });
+
+  /// Есть ли вывод ping.
+  final bool hasPing;
+
+  /// Есть ли вывод трассировки.
+  final bool hasTraceroute;
+
+  /// Собраны ли замеры самим приложением.
+  final bool hasProbes;
+
+  /// Строка про маршрутные утилиты — только если их вывод действительно есть.
+  String? get routeLine {
+    if (hasPing && hasTraceroute) return 'вывод ping и трассировки маршрута';
+    if (hasPing) return 'вывод ping';
+    if (hasTraceroute) return 'вывод трассировки маршрута';
+    return null;
+  }
+
+  /// Строка про собственные замеры приложения.
+  String? get probeLine => hasProbes
+      ? 'результаты замеров, выполненных приложением (DNS, TCP, TLS, HTTP)'
+      : null;
 }

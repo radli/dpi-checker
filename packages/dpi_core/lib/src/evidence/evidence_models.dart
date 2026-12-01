@@ -12,11 +12,14 @@ enum EvidenceTool {
   /// Диагностика DNS: системный резолвер против публичного.
   dns('dns', 'DNS'),
 
+  /// TCP-соединение до узла: задержка и исход соединения.
+  tcp('tcp', 'TCP'),
+
   /// TLS-рукопожатие с настоящим и с нейтральным SNI.
   tls('tls', 'TLS/SNI'),
 
   /// HTTP-запрос через системный DNS и через адрес из эталона.
-  curl('curl', 'HTTP (curl)');
+  http('http', 'HTTP');
 
   const EvidenceTool(this.id, this.title);
 
@@ -41,8 +44,34 @@ enum EvidenceSource {
   bool get isUsable => this != EvidenceSource.failed;
 }
 
-/// Команда, которую нужно выполнить для сбора улики.
-class DiagnosticCommand {
+/// Что собираем: системную утилиту или собственную пробу приложения.
+///
+/// На настольных системах улики снимают внешние программы (`ping`, `dig`,
+/// `openssl`, `curl`), и в отчёт идёт их настоящий вывод. На Android таких
+/// программ в системе нет, поэтому замеры делает само приложение — тем же
+/// кодом, что и при проверке сайта. Оба способа описаны общим интерфейсом,
+/// чтобы отчёт и текст обращения не знали разницы.
+sealed class EvidenceTask {
+  const EvidenceTask();
+
+  /// К какому инструменту относится действие.
+  EvidenceTool get tool;
+
+  /// Что собирает это действие.
+  String get label;
+
+  /// Пояснение: почему может не получиться или что делать руками.
+  String? get note;
+
+  /// Строка для отчёта и интерфейса: команда или описание пробы.
+  String get sourceLine;
+
+  /// Подпись источника в отчёте: «Команда» или «Проба».
+  String get sourceTitle;
+}
+
+/// Команда системной утилиты.
+class DiagnosticCommand extends EvidenceTask {
   const DiagnosticCommand({
     required this.tool,
     required this.label,
@@ -51,11 +80,14 @@ class DiagnosticCommand {
     this.note,
   });
 
-  /// К какому инструменту относится команда.
+  @override
   final EvidenceTool tool;
 
-  /// Что собирает эта команда.
+  @override
   final String label;
+
+  @override
+  final String? note;
 
   /// Имя исполняемого файла.
   final String executable;
@@ -63,14 +95,48 @@ class DiagnosticCommand {
   /// Аргументы команды.
   final List<String> arguments;
 
-  /// Пояснение: почему команда может не выполниться или что делать руками.
-  final String? note;
-
   /// Команда одной строкой — её показываем пользователю.
   String get commandLine => ([executable, ...arguments]).join(' ');
 
   /// Команда для копирования в терминал.
   String get copyableCommand => commandLine;
+
+  @override
+  String get sourceLine => commandLine;
+
+  @override
+  String get sourceTitle => 'Команда';
+}
+
+/// Проба, выполненная самим приложением.
+///
+/// На Android системных утилит нет, и запускать их неоткуда: замеры делает
+/// ядро — тем же DNS-, TCP-, TLS- и HTTP-пробами, что и при проверке сайта.
+class AppProbe extends EvidenceTask {
+  const AppProbe({
+    required this.tool,
+    required this.label,
+    required this.description,
+    this.note,
+  });
+
+  @override
+  final EvidenceTool tool;
+
+  @override
+  final String label;
+
+  @override
+  final String? note;
+
+  /// Что именно измеряет проба — эта строка идёт в отчёт.
+  final String description;
+
+  @override
+  String get sourceLine => description;
+
+  @override
+  String get sourceTitle => 'Проба';
 }
 
 /// Результат выполнения команды.
@@ -81,6 +147,7 @@ class CommandOutcome {
     this.exitCode,
     this.error,
     this.duration,
+    this.missingProgram = false,
   });
 
   /// Как получен вывод.
@@ -98,6 +165,12 @@ class CommandOutcome {
   /// Сколько заняла команда.
   final Duration? duration;
 
+  /// true — программы нет в системе.
+  ///
+  /// Её может заменить проба приложения: тот же замер, сделанный собственными
+  /// средствами.
+  final bool missingProgram;
+
   /// Вывод пригоден для приложения к обращению.
   bool get isUsable => source.isUsable && output.trim().isNotEmpty;
 
@@ -109,25 +182,34 @@ class CommandOutcome {
   );
 }
 
-/// Одна улика: команда и то, что она вернула.
+/// Одна улика: действие и то, что оно вернуло.
 class EvidenceItem {
   const EvidenceItem({
-    required this.command,
+    required this.task,
     this.outcome = CommandOutcome.empty,
   });
 
-  /// Команда, которую выполняли.
-  final DiagnosticCommand command;
+  /// Что выполняли: системную утилиту или пробу приложения.
+  final EvidenceTask task;
 
-  /// Что она вернула.
+  /// Что оно вернуло.
   final CommandOutcome outcome;
 
   /// Инструмент этой улики.
-  EvidenceTool get tool => command.tool;
+  EvidenceTool get tool => task.tool;
+
+  /// Что собирает эта улика.
+  String get label => task.label;
+
+  /// Пояснение к улике, если есть.
+  String? get note => task.note;
+
+  /// Строка для отчёта: команда или описание пробы.
+  String get sourceLine => task.sourceLine;
 
   /// Копия с новым результатом.
   EvidenceItem withOutcome(CommandOutcome value) => EvidenceItem(
-        command: command,
+        task: task,
         outcome: value,
       );
 }
@@ -229,14 +311,12 @@ class EvidenceBundle {
   EvidenceBundle replace(EvidenceItem item) {
     final next = [
       for (final existing in items)
-        if (existing.tool == item.tool &&
-            existing.command.label == item.command.label)
+        if (existing.tool == item.tool && existing.label == item.label)
           item
         else
           existing,
     ];
-    if (!next.any(
-        (i) => i.tool == item.tool && i.command.label == item.command.label)) {
+    if (!next.any((i) => i.tool == item.tool && i.label == item.label)) {
       next.add(item);
     }
     return EvidenceBundle(

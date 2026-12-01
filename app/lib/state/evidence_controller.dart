@@ -52,6 +52,12 @@ class EvidenceController extends ChangeNotifier {
   /// Можно ли собирать улики сейчас.
   bool get canCollect => !running;
 
+  /// Есть ли в системе утилиты для сбора улик.
+  ///
+  /// На Android системных программ нет, поэтому замеры делает само
+  /// приложение — интерфейс должен говорить об этом прямо.
+  bool get usesSystemUtilities => _collector.hasSystemUtilities;
+
   /// Собирает улики по хосту [host].
   Future<void> collect(
     String host, {

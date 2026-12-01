@@ -2,7 +2,12 @@
 ///
 /// ```
 /// dart run tool/live_evidence.dart example.org
+/// dart run tool/live_evidence.dart example.org --android
 /// ```
+///
+/// Флаг `--android` заставляет собрать улики так, как это делает телефон:
+/// системных утилит нет, замеры снимают пробы самого приложения. Так можно
+/// проверить андроидный путь на обычном компьютере.
 library;
 
 import 'dart:io';
@@ -10,14 +15,19 @@ import 'dart:io';
 import 'package:dpi_core/dpi_core.dart';
 
 Future<void> main(List<String> args) async {
-  final host = args.isEmpty ? 'example.org' : args.first;
+  final flags = args.where((a) => a.startsWith('--')).toList();
+  final hosts = args.where((a) => !a.startsWith('--')).toList();
+  final host = hosts.isEmpty ? 'example.org' : hosts.first;
 
-  stdout.writeln('Собираем улики по $host '
-      '(платформа: ${HostPlatform.detect().name})');
+  final platform = flags.contains('--android')
+      ? HostPlatform.android
+      : HostPlatform.detect();
+
+  stdout.writeln('Собираем улики по $host (платформа: ${platform.name})');
   stdout.writeln();
 
   final collector = EvidenceCollector(
-    platform: HostPlatform.detect(),
+    platform: platform,
     commandTimeout: const Duration(seconds: 20),
   );
 
@@ -30,16 +40,16 @@ Future<void> main(List<String> args) async {
 
   stdout.writeln();
   for (final item in bundle.items) {
-    stdout.writeln('--- ${item.command.label} ---');
-    stdout.writeln('Команда: ${item.command.commandLine}');
+    stdout.writeln('--- ${item.label} ---');
+    stdout.writeln('${item.task.sourceTitle}: ${item.sourceLine}');
     if (item.outcome.error != null) {
       stdout.writeln('Ошибка: ${item.outcome.error}');
     }
     if (item.outcome.output.isNotEmpty) {
       stdout.writeln(item.outcome.output);
     }
-    if (item.command.note != null) {
-      stdout.writeln('Примечание: ${item.command.note}');
+    if (item.note != null) {
+      stdout.writeln('Примечание: ${item.note}');
     }
     stdout.writeln();
   }

@@ -98,13 +98,47 @@ class AppStrings {
   // ── Доказательства для провайдера ───────────────────────────────────────
   String get evidenceTitle =>
       isRu ? 'Данные для провайдера' : 'Data for the provider';
-  String get evidenceHint => isRu
-      ? 'Собираются фактические выводы системных утилит (ping, traceroute, '
-          'curl) и готовится текст обращения. Команды выполняются от вашего '
-          'имени — их вывод попадёт в отчёт.'
-      : 'Runs the actual system utilities (ping, traceroute, curl) and '
-          'prepares the complaint text. The commands run under your account '
-          'and their output goes into the report.';
+
+  /// Подсказка над кнопкой сбора.
+  ///
+  /// [usesSystemUtilities] — есть ли в системе утилиты для сбора улик. На
+  /// Android их нет, поэтому замеры делает само приложение, и текст должен
+  /// говорить об этом прямо: обещать вывод `ping` и `traceroute` там нечем.
+  String evidenceHint({required bool usesSystemUtilities}) {
+    if (usesSystemUtilities) {
+      return isRu
+          ? 'Собираются фактические выводы системных утилит (ping, traceroute, '
+              'curl) и готовится текст обращения. Команды выполняются от вашего '
+              'имени — их вывод попадёт в отчёт.'
+          : 'Runs the actual system utilities (ping, traceroute, curl) and '
+              'prepares the complaint text. The commands run under your account '
+              'and their output goes into the report.';
+    }
+    return isRu
+        ? 'Замеры делает само приложение: DNS, TCP, TLS с настоящим и '
+            'нейтральным именем, HTTP. Системных утилит на этом устройстве '
+            'нет, поэтому вместо ping измеряется задержка TCP-соединения, а '
+            'трассировка маршрута не выполняется — она требует прав root. '
+            'Вывод попадёт в отчёт.'
+        : 'The app measures everything itself: DNS, TCP, TLS with a real and a '
+            'neutral name, HTTP. This device has no system utilities, so '
+            'TCP-connection latency replaces ping and route tracing is not '
+            'performed — it requires root. The output goes into the report.';
+  }
+
+  /// Пусто: улик нет.
+  String evidenceNothing({required bool usesSystemUtilities}) {
+    if (usesSystemUtilities) {
+      return isRu
+          ? 'Улик пока нет: выполните команды вручную и вставьте вывод.'
+          : 'No evidence yet: run the commands manually and paste the output.';
+    }
+    return isRu
+        ? 'Улик пока нет: проверьте домен ещё раз и соберите данные заново.'
+        : 'No evidence yet: check the domain again and collect the data once '
+            'more.';
+  }
+
   String get evidenceCollect => isRu ? 'Собрать улики' : 'Collect evidence';
   String get evidenceCollecting =>
       isRu ? 'Собираем улики…' : 'Collecting evidence…';
@@ -119,9 +153,6 @@ class AppStrings {
   String get unavailableHostsEmpty => isRu
       ? 'Все домены из списка открылись.'
       : 'All domains from the list were available.';
-  String get evidenceNothing => isRu
-      ? 'Улик пока нет: выполните команды вручную и вставьте вывод.'
-      : 'No evidence yet: run the commands manually and paste the output.';
   String get evidenceApplicant => isRu ? 'Ваши данные' : 'Your details';
   String get evidenceFieldName => isRu ? 'ФИО' : 'Full name';
   String get evidenceFieldAddress =>

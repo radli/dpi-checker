@@ -38,7 +38,7 @@ Future<void> main() async {
     collectedAt: DateTime.now(),
     items: [
       EvidenceItem(
-        command: const DiagnosticCommand(
+        task: const DiagnosticCommand(
           tool: EvidenceTool.ping,
           label: 'ping (4 пакета)',
           executable: 'ping',

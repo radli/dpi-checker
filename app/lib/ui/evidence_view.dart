@@ -19,6 +19,7 @@ class EvidenceView extends StatefulWidget {
     required this.onApplicantChanged,
     required this.onSaveReport,
     required this.onCopy,
+    this.usesSystemUtilities = true,
     super.key,
   });
 
@@ -42,6 +43,12 @@ class EvidenceView extends StatefulWidget {
 
   /// Идёт ли сбор сведений о подключении.
   final bool collectingIpInfo;
+
+  /// Есть ли в системе утилиты для сбора улик.
+  ///
+  /// На Android их нет: замеры делает само приложение, и подсказка должна
+  /// говорить об этом, а не обещать вывод `ping` и `traceroute`.
+  final bool usesSystemUtilities;
 
   /// Домены, которые не открылись при проверке списка.
   ///
@@ -150,7 +157,9 @@ class _EvidenceViewState extends State<EvidenceView> {
             ),
             const SizedBox(height: 6),
             Text(
-              s.evidenceHint,
+              s.evidenceHint(
+                usesSystemUtilities: widget.usesSystemUtilities,
+              ),
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -186,7 +195,10 @@ class _EvidenceViewState extends State<EvidenceView> {
             ),
             if (widget.bundle != null) ...[
               const SizedBox(height: 12),
-              _EvidenceList(bundle: widget.bundle!),
+              _EvidenceList(
+                bundle: widget.bundle!,
+                usesSystemUtilities: widget.usesSystemUtilities,
+              ),
             ],
             const SizedBox(height: 16),
             Text(
@@ -338,9 +350,13 @@ class _UnavailableHostsList extends StatelessWidget {
 
 /// Список собранных улик с фактическим выводом.
 class _EvidenceList extends StatelessWidget {
-  const _EvidenceList({required this.bundle});
+  const _EvidenceList(
+      {required this.bundle, required this.usesSystemUtilities});
 
   final EvidenceBundle bundle;
+
+  /// Есть ли в системе утилиты для сбора улик.
+  final bool usesSystemUtilities;
 
   @override
   Widget build(BuildContext context) {
@@ -357,13 +373,13 @@ class _EvidenceList extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  item.command.label,
+                  item.label,
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
                 ),
                 Text(
-                  item.command.commandLine,
+                  '${item.task.sourceTitle}: ${item.sourceLine}',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.outline,
                   ),
@@ -393,9 +409,9 @@ class _EvidenceList extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                if (item.command.note != null)
+                if (item.note != null)
                   Text(
-                    item.command.note!,
+                    item.note!,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: theme.colorScheme.outline,
                     ),
@@ -405,7 +421,9 @@ class _EvidenceList extends StatelessWidget {
           ),
         if (!bundle.hasUsableOutput)
           Text(
-            s.evidenceNothing,
+            s.evidenceNothing(
+              usesSystemUtilities: usesSystemUtilities,
+            ),
             style: theme.textTheme.bodySmall,
           ),
       ],

@@ -234,7 +234,7 @@ void main() {
         collectedAt: DateTime(2026),
         items: [
           EvidenceItem(
-            command: const DiagnosticCommand(
+            task: const DiagnosticCommand(
               tool: EvidenceTool.ping,
               label: 'ping (4 пакета)',
               executable: 'ping',
@@ -313,6 +313,54 @@ void main() {
       await pumpApp(tester);
 
       expect(find.text('Данные для провайдера'), findsNothing);
+    });
+
+    testWidgets('на устройстве без утилит подсказка не обещает ping',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StringsScope(
+            strings: const AppStrings(Locale('ru')),
+            child: Scaffold(
+              body: ListView(
+                children: [
+                  EvidenceView(
+                    host: 'example.org',
+                    complaints: const {},
+                    bundle: null,
+                    ipInfo: null,
+                    applicant: const ApplicantDetails(),
+                    running: false,
+                    collectingIpInfo: false,
+                    unavailableHosts: const [],
+                    usesSystemUtilities: false,
+                    onCollect: () {},
+                    onCollectIpInfo: () {},
+                    onApplicantChanged: (_) {},
+                    onSaveReport: (_) {},
+                    onCopy: (_) {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        find.textContaining('Системных утилит на этом устройстве нет'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('вместо ping измеряется задержка'),
+        findsOneWidget,
+        reason: 'вместо недоступного ping приложение честно обещает TCP-замер',
+      );
+      expect(
+        find.textContaining('(ping, traceroute, curl)'),
+        findsNothing,
+        reason: 'обещать вывод системных утилит на Android нечем',
+      );
     });
 
     testWidgets('составной ввод в поле ФИО не сбрасывается пересборкой',

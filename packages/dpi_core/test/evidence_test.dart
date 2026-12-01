@@ -42,7 +42,7 @@ EvidenceItem buildItem({
   String label = 'тест',
 }) {
   return EvidenceItem(
-    command: DiagnosticCommand(
+    task: DiagnosticCommand(
       tool: tool,
       label: label,
       executable: 'echo',
@@ -52,6 +52,27 @@ EvidenceItem buildItem({
       source: EvidenceSource.automatic,
       output: output,
       exitCode: 0,
+    ),
+  );
+}
+
+/// Проба приложения с заранее заданным выводом.
+EvidenceItem buildProbe({
+  required EvidenceTool tool,
+  required String output,
+  String label = 'проба',
+  String? note,
+}) {
+  return EvidenceItem(
+    task: AppProbe(
+      tool: tool,
+      label: label,
+      description: 'Замер приложением',
+      note: note,
+    ),
+    outcome: CommandOutcome(
+      source: EvidenceSource.automatic,
+      output: output,
     ),
   );
 }
@@ -95,15 +116,20 @@ void main() {
       expect(trace.note, contains('прав администратора'));
     });
 
-    test('на Android предупреждают, что утилит нет', () {
+    test('на Android команд не строится: утилит в системе нет', () {
       final commands = const EvidenceCommandBuilder(
         platform: HostPlatform.android,
       ).forHost('example.org');
 
-      for (final command in commands) {
-        expect(command.note, isNotNull,
-            reason: '${command.tool}: на Android утилит нет');
-      }
+      expect(commands, isEmpty);
+      expect(
+        EvidenceCommandBuilder.hasSystemUtilities(HostPlatform.android),
+        isFalse,
+      );
+      expect(
+        EvidenceCommandBuilder.hasSystemUtilities(HostPlatform.windows),
+        isTrue,
+      );
     });
 
     test('при известном адресе из эталона добавляется запрос по адресу', () {
@@ -115,7 +141,7 @@ void main() {
         (c) => c.commandLine.contains('--resolve'),
       );
       expect(viaAddress.commandLine, contains('example.org:443:93.184.216.34'));
-      expect(viaAddress.tool, EvidenceTool.curl);
+      expect(viaAddress.tool, EvidenceTool.http);
     });
 
     test('без адреса из эталона лишнего запроса нет', () {
@@ -131,10 +157,60 @@ void main() {
         platform: HostPlatform.windows,
       ).forHost('example.org');
 
+      // TCP снимается только пробой приложения: отдельной системной утилиты
+      // для «просто соединения» нет ни на одной платформе.
       for (final tool in EvidenceTool.values) {
+        if (tool == EvidenceTool.tcp) continue;
         expect(commands.any((c) => c.tool == tool), isTrue,
             reason: 'нет команды для ${tool.id}');
       }
+    });
+
+    test('модель улики различает команду и пробу', () {
+      const command = DiagnosticCommand(
+        tool: EvidenceTool.ping,
+        label: 'ping (4 пакета)',
+        executable: 'ping',
+        arguments: ['-c', '4', 'example.org'],
+      );
+      const probe = AppProbe(
+        tool: EvidenceTool.tcp,
+        label: 'TCP-соединение (замена ping)',
+        description: 'Установление TCP-соединения до узла и задержка',
+      );
+
+      expect(command.sourceTitle, 'Команда');
+      expect(command.sourceLine, 'ping -c 4 example.org');
+      expect(probe.sourceTitle, 'Проба');
+      expect(
+          probe.sourceLine, 'Установление TCP-соединения до узла и задержка');
+    });
+
+    test('в отчёте команда и проба помечены по-разному', () {
+      final bundle = EvidenceBundle(
+        host: 'example.org',
+        collectedAt: DateTime.utc(2026, 11, 30, 12),
+        items: [
+          buildItem(tool: EvidenceTool.ping, output: '0% packet loss'),
+          EvidenceItem(
+            task: const AppProbe(
+              tool: EvidenceTool.tcp,
+              label: 'TCP-соединение (замена ping)',
+              description: 'Задержка по установлению соединения',
+            ),
+            outcome: const CommandOutcome(
+              source: EvidenceSource.automatic,
+              output: 'Задержка: 42 мс',
+            ),
+          ),
+        ],
+      );
+
+      final text =
+          const ReportExporter().toText(buildResult(), evidence: bundle);
+      expect(text, contains('Команда: echo test'));
+      expect(text, contains('Проба: Задержка по установлению соединения'));
+      expect(text, contains('Задержка: 42 мс'));
     });
   });
 
@@ -245,6 +321,65 @@ void main() {
 
       expect(text, contains('Результаты технических проверок'));
       expect(text, contains('PING example.org'));
+    });
+
+    test('на телефоне в письме не обещают вывод ping и трассировки', () {
+      // На Android системных утилит нет: обещать в письме вывод ping и
+      // трассировки нельзя — такого файла не существует.
+      final bundle = EvidenceBundle(
+        host: 'example.org',
+        collectedAt: DateTime.utc(2026, 11, 30, 12),
+        items: [
+          buildProbe(
+            tool: EvidenceTool.dns,
+            output: 'Домен: example.org\nАдреса: 93.184.216.34',
+            label: 'DNS (системный резолвер)',
+          ),
+          buildProbe(
+            tool: EvidenceTool.tcp,
+            output: 'Адрес: 93.184.216.34:443\nСоединение установлено.',
+            label: 'TCP-соединение (замена ping)',
+            note: 'ICMP-ping требует прав root и на телефоне недоступен, '
+                'поэтому задержка измерена по установлению TCP-соединения.',
+          ),
+        ],
+      );
+
+      final text = builder.build(
+        result: buildResult(),
+        target: ComplaintTarget.cmuSsoP,
+        evidence: bundle,
+      );
+
+      expect(text, contains('Замеры выполнены самим приложением'));
+      expect(text, contains('Трассировка маршрута не выполнялась'));
+      expect(text, isNot(contains('вывод ping')));
+      expect(text, isNot(contains('вывод ping и трассировки')));
+      expect(text, contains('результаты замеров, выполненных приложением'));
+      expect(text, contains('Проба: Замер приложением'));
+    });
+
+    test('вывод ping обещают только когда он действительно есть', () {
+      final bundle = EvidenceBundle(
+        host: 'example.org',
+        collectedAt: DateTime.utc(2026, 11, 30, 12),
+        items: [
+          buildItem(
+            tool: EvidenceTool.ping,
+            output: 'PING example.org (93.184.216.34): 56 data bytes',
+            label: 'ping',
+          ),
+        ],
+      );
+
+      final text = builder.build(
+        result: buildResult(),
+        target: ComplaintTarget.cmuSsoP,
+        evidence: bundle,
+      );
+
+      expect(text, contains('вывод ping'));
+      expect(text, isNot(contains('вывод ping и трассировки')));
     });
 
     test('без улик раздел приложений остаётся', () {
@@ -483,12 +618,12 @@ void main() {
         collectedAt: DateTime.utc(2026),
         items: [
           buildItem(tool: EvidenceTool.ping, output: 'a'),
-          buildItem(tool: EvidenceTool.curl, output: 'b'),
+          buildItem(tool: EvidenceTool.http, output: 'b'),
         ],
       );
 
       expect(bundle.byTool(EvidenceTool.ping).length, 1);
-      expect(bundle.byTool(EvidenceTool.curl).length, 1);
+      expect(bundle.byTool(EvidenceTool.http).length, 1);
       expect(bundle.byTool(EvidenceTool.dns), isEmpty);
       expect(bundle.hasUsableOutput, isTrue);
     });
@@ -530,6 +665,11 @@ void main() {
         reason: 'служебный путь исходников Dart пользователю не нужен',
       );
       expect(outcome.error, isNot(contains('process_win.cc')));
+      expect(
+        outcome.missingProgram,
+        isTrue,
+        reason: 'по такому отказу приложение понимает, что программы нет',
+      );
     });
 
     test('вывод команды читается как есть', () async {

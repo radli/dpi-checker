@@ -335,6 +335,7 @@ class _HomePageState extends State<HomePage> {
                   running: _evidence!.running,
                   collectingIpInfo: _evidence!.collectingIpInfo,
                   unavailableHosts: _evidence!.unavailableHosts,
+                  usesSystemUtilities: _evidence!.usesSystemUtilities,
                   onCollect: _collectEvidence,
                   onCollectIpInfo: () => _evidence!.collectIpInfo(),
                   onApplicantChanged: _evidence!.updateApplicant,

@@ -39,14 +39,20 @@ Future<HttpResult> probeHttp(
   var current = url;
   final redirects = <String>[];
 
-  for (var i = 0; i <= maxRedirects; i++) {
-    final HttpClient client = HttpClient()
-      ..connectionTimeout = timeout
-      ..userAgent = userAgent ?? 'Mozilla/5.0 (compatible; DPI-Checker/0.1)';
+  // Клиент один на всю цепочку: cookie с промежуточного редиректа нужны
+  // следующему запросу (так работают защиты от ботов).
+  final client = HttpClient()
+    ..connectionTimeout = timeout
+    ..userAgent = userAgent ?? 'Mozilla/5.0 (compatible; DPI-Checker/0.1)';
 
-    HttpClientResponse? response;
-    try {
-      final request = await client.getUrl(Uri.parse(current)).timeout(timeout);
+  HttpClientResponse? response;
+  try {
+    for (var i = 0; i <= maxRedirects; i++) {
+      // Редиректы разбираем сами, а не отдаём клиенту: сам факт редиректа
+      // важен для разбора блокировок, а приход «по умолчанию» теряется и
+      // обрывается ошибкой, если сервер редиректит на себя.
+      final request = await client.getUrl(Uri.parse(current)).timeout(timeout)
+        ..followRedirects = false;
       response = await request.close().timeout(timeout);
       final ttfb = sw.elapsed;
 
@@ -62,23 +68,26 @@ Future<HttpResult> probeHttp(
             name: response.headers.value(name)!,
       };
 
-      if (status >= 300 &&
-          status < 400 &&
-          response.headers.value('location') != null) {
-        final location = response.headers.value('location')!;
+      final location = response.headers.value('location');
+      if (status >= 300 && status < 400 && location != null) {
         final next = Uri.parse(current).resolve(location).toString();
         redirects.add('$current → $next');
-        await response.drain<void>();
-        current = next;
-        client.close();
-        continue;
+
+        // Сервер отвечает на тот же адрес (частая защита от ботов) — его ответ
+        // и есть результат, идти по нему снова бессмысленно.
+        // Такой же повтор дальше по цепочке — уже зацикливание: продолжаем
+        // до лимита, чтобы честно сказать «слишком много редиректов».
+        if (next == current && redirects.length == 1) {
+          current = next;
+        } else {
+          await response.drain<void>();
+          current = next;
+          continue;
+        }
       }
 
       final body = await _readBody(response, bodyLimit);
       sw.stop();
-      client.close();
-
-      final marker = detectBlockPage(body, headers, blockPageMarkers);
 
       return HttpResult(
         url: url,
@@ -90,52 +99,51 @@ Future<HttpResult> probeHttp(
         bodyLength: body.length,
         timeToFirstByte: ttfb,
         totalTime: sw.elapsed,
-        blockPageMarker: marker,
-      );
-    } on SocketException catch (e) {
-      sw.stop();
-      client.close();
-      return HttpResult(
-        url: url,
-        finalUrl: current,
-        redirects: redirects,
-        error: e.message,
-        timeToFirstByte: sw.elapsed,
-        totalTime: sw.elapsed,
-      );
-    } on TimeoutException {
-      sw.stop();
-      client.close();
-      return HttpResult(
-        url: url,
-        finalUrl: current,
-        redirects: redirects,
-        error: 'Таймаут ${timeout.inMilliseconds} мс',
-        timeToFirstByte: sw.elapsed,
-        totalTime: sw.elapsed,
-      );
-    } catch (e) {
-      sw.stop();
-      client.close();
-      return HttpResult(
-        url: url,
-        finalUrl: current,
-        redirects: redirects,
-        error: '$e',
-        timeToFirstByte: sw.elapsed,
-        totalTime: sw.elapsed,
+        blockPageMarker: detectBlockPage(body, headers, blockPageMarkers),
       );
     }
-  }
 
-  sw.stop();
-  return HttpResult(
-    url: url,
-    finalUrl: current,
-    redirects: redirects,
-    error: 'Слишком много редиректов (>$maxRedirects)',
-    totalTime: sw.elapsed,
-  );
+    sw.stop();
+    return HttpResult(
+      url: url,
+      finalUrl: current,
+      redirects: redirects,
+      error: 'Слишком много редиректов (>$maxRedirects)',
+      totalTime: sw.elapsed,
+    );
+  } on SocketException catch (e) {
+    sw.stop();
+    return HttpResult(
+      url: url,
+      finalUrl: current,
+      redirects: redirects,
+      error: e.message,
+      timeToFirstByte: sw.elapsed,
+      totalTime: sw.elapsed,
+    );
+  } on TimeoutException {
+    sw.stop();
+    return HttpResult(
+      url: url,
+      finalUrl: current,
+      redirects: redirects,
+      error: 'Таймаут ${timeout.inMilliseconds} мс',
+      timeToFirstByte: sw.elapsed,
+      totalTime: sw.elapsed,
+    );
+  } catch (e) {
+    sw.stop();
+    return HttpResult(
+      url: url,
+      finalUrl: current,
+      redirects: redirects,
+      error: '$e',
+      timeToFirstByte: sw.elapsed,
+      totalTime: sw.elapsed,
+    );
+  } finally {
+    client.close();
+  }
 }
 
 Future<String> _readBody(HttpClientResponse response, int limit) async {

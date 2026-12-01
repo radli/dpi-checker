@@ -18,6 +18,7 @@ export 'src/evidence/complaint_builder.dart';
 export 'src/evidence/console_encoding.dart';
 export 'src/evidence/evidence_models.dart';
 export 'src/evidence/ip_info_collector.dart';
+export 'src/evidence/probe_collector.dart';
 export 'src/evidence/report_builder.dart';
 export 'src/model/dns_models.dart';
 export 'src/model/net_models.dart';

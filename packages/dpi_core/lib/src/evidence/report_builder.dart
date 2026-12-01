@@ -8,6 +8,7 @@ import '../model/net_models.dart';
 import 'command_runner.dart';
 import 'complaint_builder.dart';
 import 'evidence_models.dart';
+import 'probe_collector.dart';
 
 /// Собирает улики: выполняет команды и складывает фактический вывод.
 class EvidenceCollector {
@@ -26,9 +27,17 @@ class EvidenceCollector {
   /// Таймаут одной команды.
   final Duration commandTimeout;
 
-  /// Выполняет команды для [host] и возвращает собранные улики.
+  /// Есть ли в системе утилиты, которыми можно снять улики.
   ///
-  /// Команды идут по очереди: это и медленнее, но честнее — одновременные
+  /// На Android системных программ нет: `ping`, `traceroute`, `nslookup`,
+  /// `openssl` и `curl` в системе отсутствуют, и запустить их неоткуда.
+  /// Там улики снимает само приложение — см. [ProbeEvidenceCollector].
+  bool get hasSystemUtilities =>
+      EvidenceCommandBuilder.hasSystemUtilities(platform);
+
+  /// Выполняет действия для [host] и возвращает собранные улики.
+  ///
+  /// Действия идут по очереди: это и медленнее, но честнее — одновременные
   /// пинги и трассировки забивают канал и мешают увидеть картину.
   Future<EvidenceBundle> collect(
     String host, {
@@ -36,6 +45,17 @@ class EvidenceCollector {
     DateTime? collectedAt,
     void Function(EvidenceTool tool, bool done)? onProgress,
   }) async {
+    final probes = ProbeEvidenceCollector(timeout: commandTimeout);
+
+    if (!hasSystemUtilities) {
+      return probes.collect(
+        host,
+        referenceAddress: referenceAddress,
+        collectedAt: collectedAt,
+        onProgress: onProgress,
+      );
+    }
+
     final builder = EvidenceCommandBuilder(
       platform: platform,
       commandTimeout: commandTimeout,
@@ -43,11 +63,40 @@ class EvidenceCollector {
     final commands = builder.forHost(host, referenceAddress: referenceAddress);
 
     final items = <EvidenceItem>[];
-    for (final command in commands) {
-      onProgress?.call(command.tool, false);
-      final outcome = await runner.run(command, timeout: commandTimeout);
-      items.add(EvidenceItem(command: command, outcome: outcome));
-      onProgress?.call(command.tool, true);
+    for (final group in _byTool(commands).entries) {
+      onProgress?.call(group.key, false);
+
+      final outcomes = <CommandOutcome>[];
+      for (final command in group.value) {
+        outcomes.add(await runner.run(command, timeout: commandTimeout));
+      }
+
+      // Утилиты в системе может не оказаться: на минимальном Linux нет ни
+      // `dig`, ни `traceroute`. Тогда снимаем тот же замер собственными
+      // пробами приложения — улика получается настоящая, а не отказ.
+      final allMissing = outcomes.every((o) => o.missingProgram);
+      if (allMissing) {
+        final replacements = await probes.collectTool(
+          group.key,
+          host,
+          referenceAddress: referenceAddress,
+        );
+        if (replacements.isNotEmpty) {
+          items.addAll(replacements);
+        } else {
+          items.addAll([
+            for (var i = 0; i < group.value.length; i++)
+              EvidenceItem(task: group.value[i], outcome: outcomes[i]),
+          ]);
+        }
+      } else {
+        items.addAll([
+          for (var i = 0; i < group.value.length; i++)
+            EvidenceItem(task: group.value[i], outcome: outcomes[i]),
+        ]);
+      }
+
+      onProgress?.call(group.key, true);
     }
 
     return EvidenceBundle(
@@ -55,6 +104,17 @@ class EvidenceCollector {
       collectedAt: collectedAt ?? DateTime.now(),
       items: items,
     );
+  }
+
+  /// Группирует команды по инструменту, сохраняя порядок первого появления.
+  Map<EvidenceTool, List<DiagnosticCommand>> _byTool(
+    List<DiagnosticCommand> commands,
+  ) {
+    final groups = <EvidenceTool, List<DiagnosticCommand>>{};
+    for (final command in commands) {
+      groups.putIfAbsent(command.tool, () => []).add(command);
+    }
+    return groups;
   }
 }
 
@@ -391,8 +451,8 @@ class ReportExporter {
             for (final item in evidence.items)
               {
                 'tool': item.tool.id,
-                'label': item.command.label,
-                'command': item.command.commandLine,
+                'label': item.label,
+                'command': item.sourceLine,
                 'source': item.outcome.source.name,
                 'exitCode': item.outcome.exitCode,
                 'output': item.outcome.output,
@@ -483,9 +543,9 @@ class ReportExporter {
       buffer
         ..writeln()
         ..writeln(markdown
-            ? '### ${item.tool.title} — ${item.command.label}'
-            : '--- ${item.tool.title}: ${item.command.label} ---')
-        ..writeln('Команда: ${item.command.commandLine}')
+            ? '### ${item.tool.title} — ${item.label}'
+            : '--- ${item.tool.title}: ${item.label} ---')
+        ..writeln('${item.task.sourceTitle}: ${item.sourceLine}')
         ..writeln()
         ..writeln(markdown ? '```' : '')
         ..writeln(item.outcome.output)
