@@ -1,4 +1,4 @@
-/// Разбор вывода системных утилит: консольные кодировки Windows.
+/// Разбор вывода системных утилит: смешанные кодировки Windows.
 library;
 
 import 'dart:convert';
@@ -6,58 +6,82 @@ import 'dart:io';
 
 /// Разбирает вывод команды в текст.
 ///
-/// На Windows консольные программы (`nslookup`, `tracert`, `ipconfig`) пишут не
-/// в UTF-8, а в кодировку консоли или системы. Русский текст из-за этого
-/// превращался в «Êðåëàåòü» — в отчёте и в тексте обращения это выглядит как
-/// поломанный вывод, а не как улика.
+/// Консольные программы Windows (`ping`, `tracert`, `nslookup`) пишут не в
+/// UTF-8, и в одном потоке могут оказаться **разные кодировки**:
 ///
-/// Порядок разбора:
+/// - собственные подписи утилиты («Обмен пакетами с …», «Сервер:») — в
+///   однобайтовой кодировке: CP1251 (системная, ANSI) или CP866 (консольная,
+///   OEM);
+/// - имена и адреса, полученные по сети, — байт в байт, то есть в том виде,
+///   в каком их прислал сервер (для кириллических доменов это UTF-8).
 ///
-/// 1. **UTF-8** — если байты валидны, значит утилита отдала UTF-8.
-/// 2. **Кодировка по диапазону байтов.** В CP866 кириллица лежит в 0x80–0xBF
-///    (консольная, OEM), а в CP1251 — в 0xC0–0xFF (системная, ANSI). По
-///    тому, где оказались «не-ASCII» байты, понятно, какая это кодировка.
-/// 3. **Системная кодировка** процесса — как запасной вариант.
+/// Поэтому поток разбирается по участкам: ASCII идёт как есть, а каждый
+/// участок из «не-ASCII» байтов разбирается отдельно — всеми возможными
+/// кодировками, после чего выбирается самый правдоподобный вариант.
 ///
-/// Результат не зависит от локали машины: одна и та же таблица даёт один и тот
+/// Разбор не зависит от локали машины: одна и та же таблица даёт один и тот
 /// же текст.
 String decodeConsoleOutput(List<int> bytes) {
   if (bytes.isEmpty) return '';
 
-  // 1. UTF-8.
+  final buffer = StringBuffer();
+  var index = 0;
+  while (index < bytes.length) {
+    if (bytes[index] < 0x80) {
+      buffer.writeCharCode(bytes[index]);
+      index++;
+      continue;
+    }
+
+    // Участок — подряд идущие байты выше 0x7F.
+    final start = index;
+    while (index < bytes.length && bytes[index] >= 0x80) {
+      index++;
+    }
+    buffer.write(_decodeRun(bytes.sublist(start, index)));
+  }
+  return buffer.toString();
+}
+
+/// Разбирает участок из «не-ASCII» байтов.
+///
+/// Участок может быть записан в UTF-8 (кириллическое имя домена из ответа
+/// DNS) или в одной из однобайтовых кодировок. Все варианты разбираются и
+/// выбирается тот, который выглядит как настоящий текст: с обычной кириллицей
+/// вместо кракозябр.
+String _decodeRun(List<int> run) {
+  final utf8 = _tryUtf8(run);
+  final candidates = <String>[
+    if (utf8 != null) utf8,
+    _decodeSystem(run),
+    _decodeCp1251(run),
+    _decodeCp866(run),
+  ];
+
+  var best = candidates.first;
+  var bestScore = _score(best);
+  for (final candidate in candidates.skip(1)) {
+    final score = _score(candidate);
+    if (score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+
+  // Если кириллицы нет ни в одном варианте — показываем системную кодировку:
+  // это обычный латинский текст.
+  if (bestScore <= 0) return _decodeSystem(run);
+
+  return best;
+}
+
+/// Разбирает байты как UTF-8. Возвращает null, если байты не UTF-8.
+String? _tryUtf8(List<int> bytes) {
   try {
     return const Utf8Decoder().convert(bytes);
   } on FormatException {
-    // Байты не UTF-8 — разбираем дальше.
+    return null;
   }
-
-  final high = <int>[];
-  for (final byte in bytes) {
-    if (byte >= 0x80) high.add(byte);
-  }
-  if (high.isEmpty) return _decodeSystem(bytes);
-
-  // 2. Кодировка по диапазону байтов.
-  final oem = high.where((byte) => byte < 0xC0).length / high.length;
-  if (oem >= 0.5) {
-    final cp866 = _decodeCp866(bytes);
-    if (_cyrillicShare(cp866) >= 0.25) return cp866;
-  } else {
-    final cp1251 = _decodeCp1251(bytes);
-    if (_cyrillicShare(cp1251) >= 0.25) return cp1251;
-  }
-
-  // 3. Системная кодировка и оставшиеся варианты.
-  final system = _decodeSystem(bytes);
-  if (_cyrillicShare(system) >= 0.25) return system;
-
-  final cp866 = _decodeCp866(bytes);
-  if (_cyrillicShare(cp866) >= 0.25) return cp866;
-
-  final cp1251 = _decodeCp1251(bytes);
-  if (_cyrillicShare(cp1251) >= 0.25) return cp1251;
-
-  return system;
 }
 
 /// Разбирает байты в системной кодировке процесса.
@@ -68,6 +92,32 @@ String _decodeSystem(List<int> bytes) {
     // Кодек не смог разобрать байты — показываем как есть.
     return String.fromCharCodes(bytes);
   }
+}
+
+/// Кириллица в кодовой странице 1251 (ANSI): 0xC0–0xDF — заглавные,
+/// 0xE0–0xFF — строчные.
+String _decodeCp1251(List<int> bytes) {
+  const upper = 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'; // 0xC0–0xDF
+  const lower = 'абвгдежзийклмнопрстуфхцчшщъыьэюя'; // 0xE0–0xFF
+
+  final buffer = StringBuffer();
+  for (final byte in bytes) {
+    if (byte < 0x80) {
+      buffer.writeCharCode(byte);
+    } else if (byte == 0xA8) {
+      buffer.writeCharCode(0x401); // Ё
+    } else if (byte == 0xB8) {
+      buffer.writeCharCode(0x451); // ё
+    } else if (byte >= 0xC0 && byte <= 0xDF) {
+      buffer.writeCharCode(upper.codeUnitAt(byte - 0xC0));
+    } else if (byte >= 0xE0) {
+      buffer.writeCharCode(lower.codeUnitAt(byte - 0xE0));
+    } else {
+      // 0x80–0xBF: в CP1251 там пунктуация и редкие буквы — оставляем как есть.
+      buffer.writeCharCode(byte);
+    }
+  }
+  return buffer.toString();
 }
 
 /// Кириллица в кодовой странице 866 (OEM): 0x80–0x9F — заглавные,
@@ -111,46 +161,31 @@ String _decodeCp866(List<int> bytes) {
   return buffer.toString();
 }
 
-/// Кириллица в кодовой странице 1251 (ANSI): 0xC0–0xDF — заглавные,
-/// 0xE0–0xFF — строчные.
-String _decodeCp1251(List<int> bytes) {
-  const upper = 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'; // 0xC0–0xDF
-  const lower = 'абвгдежзийклмнопрстуфхцчшщъыьэюя'; // 0xE0–0xFF
-
-  final buffer = StringBuffer();
-  for (final byte in bytes) {
-    if (byte < 0x80) {
-      buffer.writeCharCode(byte);
-    } else if (byte <= 0xDF) {
-      buffer.writeCharCode(upper.codeUnitAt(byte - 0xC0));
-    } else if (byte <= 0xFF) {
-      buffer.writeCharCode(lower.codeUnitAt(byte - 0xE0));
+/// Оценка правдоподобия разбора.
+///
+/// Обычная кириллица — хорошо; кракозябры вида «РџСЂРЎ» (кириллица в
+/// неправильных позициях) и латиница с диакритикой («Êðåëàåòü») — плохо.
+int _score(String text) {
+  var score = 0;
+  for (final rune in text.runes) {
+    if (rune < 0x80) continue; // ASCII ничего не говорит о кодировке.
+    if (rune == 0xFFFD) {
+      score -= 3; // Знак замены: байты не разобрались.
+    } else if (rune >= 0x410 && rune <= 0x44F) {
+      score += 2; // А-Я, а-я: обычная кириллица.
+    } else if (rune == 0x401 || rune == 0x451) {
+      score += 2; // Ё, ё.
+    } else if (rune >= 0x400 && rune < 0x410) {
+      score -= 3; // Ѐ-Џ: кириллица не на своём месте.
+    } else if (rune >= 0x450 && rune < 0x460) {
+      score -= 3; // ѐ-џ: то же.
+    } else if (rune >= 0x460 && rune < 0x500) {
+      score -= 1; // Старинные буквы.
     } else {
-      buffer.writeCharCode(byte);
+      // Прочий «не-ASCII»: латиница с диакритикой или управляющие символы —
+      // признак того, что кодировка выбрана неверно.
+      score -= 1;
     }
   }
-  return buffer.toString();
-}
-
-/// Доля кириллических букв среди «не-ASCII» символов текста.
-double _cyrillicShare(String text) {
-  var high = 0;
-  var cyrillic = 0;
-  for (final rune in text.runes) {
-    if (rune < 0x80) continue;
-    high++;
-    final isUpper = rune >= 0x410 && rune <= 0x44F;
-    final isLower = rune >= 0x450 && rune <= 0x45F;
-    final isExtra = rune == 0x401 ||
-        rune == 0x451 ||
-        rune == 0x404 ||
-        rune == 0x454 ||
-        rune == 0x407 ||
-        rune == 0x457 ||
-        rune == 0x40E ||
-        rune == 0x45E;
-    if (isUpper || isLower || isExtra) cyrillic++;
-  }
-  if (high == 0) return 0;
-  return cyrillic / high;
+  return score;
 }

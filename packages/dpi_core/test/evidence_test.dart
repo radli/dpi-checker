@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dpi_core/dpi_core.dart';
 import 'package:test/test.dart';
 
@@ -558,6 +560,24 @@ void main() {
       const bytes = [0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2];
 
       expect(decodeConsoleOutput(bytes), 'Привет');
+    });
+
+    test('смешанный поток: подписи утилиты и имя из ответа DNS', () {
+      // Так выглядит вывод nslookup на русской Windows: подписи утилиты — в
+      // однобайтовой кодировке, а кириллическое имя из ответа DNS — в UTF-8.
+      const server = [0xD1, 0xE5, 0xF0, 0xE2, 0xE5, 0xF0]; // «Сервер»
+      final hello = utf8.encode('Привет');
+      final bytes = [...server, 0x20, ...hello];
+
+      expect(decodeConsoleOutput(bytes), 'Сервер Привет');
+    });
+
+    test('текст в CP866 не принимается за UTF-8', () {
+      // Байты CP866 могут случайно оказаться похожи на UTF-8 — разбор не
+      // должен на этом ошибаться.
+      const bytes = [0x91, 0xA5, 0xB0, 0xA2, 0xA5, 0xB0]; // «Сервер»
+
+      expect(decodeConsoleOutput(bytes), 'Сервер');
     });
 
     test('латинский вывод не превращается в кириллицу', () {

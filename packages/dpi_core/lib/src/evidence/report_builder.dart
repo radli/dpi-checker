@@ -510,7 +510,20 @@ class ReportWriter {
       await directory.create(recursive: true);
     }
     final file = File('${directory.path}${Platform.pathSeparator}$fileName');
-    return file.writeAsString(content);
+    return file.writeAsString(_withBomIfNeeded(fileName, content));
+  }
+
+  /// Добавляет метку порядка байтов (BOM) к текстовому отчёту на Windows.
+  ///
+  /// UTF-8 без BOM часть редакторов Windows читает как ANSI — и кириллица в
+  /// отчёте превращается в кракозябры. С BOM файл определяется однозначно.
+  /// JSON и Markdown не трогаем: там BOM мешает разбору.
+  static String _withBomIfNeeded(String fileName, String content) {
+    const bom = '\uFEFF';
+    final isText = fileName.toLowerCase().endsWith('.txt');
+    if (!isText || !Platform.isWindows) return content;
+    if (content.startsWith(bom)) return content;
+    return '$bom$content';
   }
 }
 
