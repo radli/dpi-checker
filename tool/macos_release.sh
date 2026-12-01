@@ -31,6 +31,7 @@ APP_DIR="$REPO_ROOT/app"
 PRODUCTS_DIR="$APP_DIR/build/macos/Build/Products/Release"
 ENTITLEMENTS="$APP_DIR/macos/Runner/Release.entitlements"
 RELEASE_DIR="$APP_DIR/release"
+USER_README="$REPO_ROOT/docs/README.md"
 
 VOLUME_NAME="DPI Checker"
 DMG_NAME="dpi-checker-macos.dmg"
@@ -191,8 +192,18 @@ main() {
   cp -R "$app" "$staging/"
   ln -s /Applications "$staging/Applications"
 
+  # Короткая инструкция для пользователя: что делать с карантином. Без неё
+  # первый запуск упирается в диалог Gatekeeper, и люди не знают, что делать.
+  if [ -f "$USER_README" ]; then
+    cp "$USER_README" "$staging/README.md"
+  else
+    warn "Не найден $USER_README — образ уйдёт без инструкции"
+  fi
+
   log "Собираем DMG"
   rm -f "$RELEASE_DIR/$DMG_NAME"
+  log "Содержимое образа:"
+  ls -1 "$staging" | sed 's/^/    /'
   # hdiutil create -srcfolder помечен устаревшим в свежих macOS (просят
   # diskutil image create), но на образе macos-15 в CI работает штатно.
   hdiutil create -volname "$VOLUME_NAME" -srcfolder "$staging" \
