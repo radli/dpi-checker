@@ -5,7 +5,14 @@
   },
   "targets": [
     "news.sportbox.ru",
-    "matchtv.ru"
+    "s-cdn.sportbox.ru",
+    "matchtv.ru",
+    "cdn-assets.matchtv.ru",
+    "cdn-frontend.matchtv.ru",
+    "fb-cdn.matchtv.ru",
+    "video.matchtv.ru",
+    "bl.video.matchtv.ru",
+    "cdn.video.matchtv.ru"
   ],
   "control": [
     "ya.ru",
@@ -36,6 +43,6 @@
   "evidence": {
     "ping": true,
     "traceroute": true,
-    "collectIpInfo": false
+    "collectIpInfo": true
   }
 }
