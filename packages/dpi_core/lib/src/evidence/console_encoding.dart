@@ -19,60 +19,135 @@ import 'dart:io';
 /// участок из «не-ASCII» байтов разбирается отдельно — всеми возможными
 /// кодировками, после чего выбирается самый правдоподобный вариант.
 ///
+/// Две подробности, без которых разбор путается:
+///
+/// - **Одна однобайтовая таблица на весь вывод.** Короткие участки вроде
+///   «число» или «с» обе таблицы читают одинаково правдоподобно («число» и
+///   «зибла»), и по одному участку не различить, какая кодировка настоящая.
+///   Решение принимается по всему выводу сразу: там, где есть буквы вроде
+///   «р» или «т» (в CP866 это 0xE0–0xEF), видна та таблица, которой
+///   соответствует весь поток.
+/// - **Таблица CP866 без дыр.** В ней кириллица лежит в 0x80–0x9F (заглавные)
+///   и 0xA0–0xAF (строчные а–п), а 0xE0–0xEF — это р–я. Если этот диапазон
+///   не разобрать, буквы «р», «с», «т», «у», «ы» превращаются в «Ð», «á»,
+///   «â» — именно так выглядел испорченный отчёт на Windows.
+///
 /// Разбор не зависит от локали машины: одна и та же таблица даёт один и тот
 /// же текст.
 String decodeConsoleOutput(List<int> bytes) {
   if (bytes.isEmpty) return '';
 
-  final buffer = StringBuffer();
+  final parts = <_Part>[];
   var index = 0;
   while (index < bytes.length) {
     if (bytes[index] < 0x80) {
-      buffer.writeCharCode(bytes[index]);
-      index++;
+      final start = index;
+      while (index < bytes.length && bytes[index] < 0x80) {
+        index++;
+      }
+      parts.add(_Part.literal(bytes.sublist(start, index)));
       continue;
     }
 
-    // Участок — подряд идущие байты выше 0x7F.
     final start = index;
     while (index < bytes.length && bytes[index] >= 0x80) {
       index++;
     }
-    buffer.write(_decodeRun(bytes.sublist(start, index)));
+    parts.add(_Part.run(bytes.sublist(start, index)));
+  }
+
+  // UTF-8 читаем сразу там, где он выглядит правдоподобнее однобайтовой
+  // таблицы; остальные участки разбираем одной таблицей на весь вывод.
+  final singleByte = <_Part>[];
+  for (final part in parts) {
+    final run = part.run;
+    if (run == null) continue;
+
+    final utf8 = _tryUtf8(run);
+    final single = _bestSingle(run);
+    if (utf8 != null && _compare(utf8, single) >= 0) {
+      part.text = utf8;
+    } else {
+      singleByte.add(part);
+    }
+  }
+
+  var cp866Score = 0;
+  var cp1251Score = 0;
+  var cp866Vowels = 0;
+  var cp1251Vowels = 0;
+  for (final part in singleByte) {
+    final cp866 = _decodeCp866(part.run!);
+    final cp1251 = _decodeCp1251(part.run!);
+    cp866Score += _score(cp866);
+    cp1251Score += _score(cp1251);
+    cp866Vowels += _vowels(cp866);
+    cp1251Vowels += _vowels(cp1251);
+  }
+  // При равных оценках выбираем CP866: консольные утилиты Windows пишут
+  // именно в ней (OEM), а не в ANSI.
+  final useCp866 = cp866Score > cp1251Score ||
+      (cp866Score == cp1251Score && cp866Vowels >= cp1251Vowels);
+
+  for (final part in singleByte) {
+    final run = part.run!;
+    final text = useCp866 ? _decodeCp866(run) : _decodeCp1251(run);
+    // Если кириллицы не получилось — показываем системную кодировку: это
+    // обычный латинский текст.
+    part.text = _score(text) > 0 ? text : _decodeSystem(run);
+  }
+
+  final buffer = StringBuffer();
+  for (final part in parts) {
+    buffer.write(part.text);
   }
   return buffer.toString();
 }
 
-/// Разбирает участок из «не-ASCII» байтов.
+/// Часть потока: либо готовый ASCII-текст, либо участок из «не-ASCII» байтов.
+class _Part {
+  _Part.literal(List<int> bytes)
+      : text = String.fromCharCodes(bytes),
+        run = null;
+  _Part.run(this.run) : text = null;
+
+  /// Готовый текст части: у ASCII — сразу, у участка — после разбора.
+  String? text;
+
+  /// Байты участка из «не-ASCII»; для ASCII-текста — null.
+  final List<int>? run;
+}
+
+/// Лучший из однобайтовых вариантов разбора участка.
+String _bestSingle(List<int> run) {
+  final cp866 = _decodeCp866(run);
+  final cp1251 = _decodeCp1251(run);
+  return _compare(cp866, cp1251) >= 0 ? cp866 : cp1251;
+}
+
+/// Сравнение двух вариантов разбора: сначала правдоподобие, потом гласные.
 ///
-/// Участок может быть записан в UTF-8 (кириллическое имя домена из ответа
-/// DNS) или в одной из однобайтовых кодировок. Все варианты разбираются и
-/// выбирается тот, который выглядит как настоящий текст: с обычной кириллицей
-/// вместо кракозябр.
-String _decodeRun(List<int> run) {
-  final utf8 = _tryUtf8(run);
-  final candidates = <String>[
-    if (utf8 != null) utf8,
-    _decodeSystem(run),
-    _decodeCp1251(run),
-    _decodeCp866(run),
-  ];
+/// «чшср» — не слово, а «число» — слово: в русском тексте гласных заметно
+/// больше, чем в случайном наборе букв. Это помогает выбрать кодировку,
+/// когда обе таблицы дают одинаково правдоподобную кириллицу.
+int _compare(String left, String right) {
+  final byScore = _score(left).compareTo(_score(right));
+  if (byScore != 0) return byScore;
+  return _vowels(left).compareTo(_vowels(right));
+}
 
-  var best = candidates.first;
-  var bestScore = _score(best);
-  for (final candidate in candidates.skip(1)) {
-    final score = _score(candidate);
-    if (score > bestScore) {
-      best = candidate;
-      bestScore = score;
-    }
+/// Число гласных в тексте.
+int _vowels(String text) {
+  const vowels = {
+    'а', 'е', 'ё', 'и', 'о', 'у', 'ы', 'э', 'ю', 'я', //
+    'А', 'Е', 'Ё', 'И', 'О', 'У', 'Ы', 'Э', 'Ю', 'Я',
+  };
+
+  var count = 0;
+  for (final rune in text.runes) {
+    if (vowels.contains(String.fromCharCode(rune))) count++;
   }
-
-  // Если кириллицы нет ни в одном варианте — показываем системную кодировку:
-  // это обычный латинский текст.
-  if (bestScore <= 0) return _decodeSystem(run);
-
-  return best;
+  return count;
 }
 
 /// Разбирает байты как UTF-8. Возвращает null, если байты не UTF-8.
@@ -97,8 +172,8 @@ String _decodeSystem(List<int> bytes) {
 /// Кириллица в кодовой странице 1251 (ANSI): 0xC0–0xDF — заглавные,
 /// 0xE0–0xFF — строчные.
 String _decodeCp1251(List<int> bytes) {
-  const upper = 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'; // 0xC0–0xDF
-  const lower = 'абвгдежзийклмнопрстуфхцчшщъыьэюя'; // 0xE0–0xFF
+  const upper = 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ';
+  const lower = 'абвгдежзийклмнопрстуфхцчшщъыьэюя';
 
   final buffer = StringBuffer();
   for (final byte in bytes) {
@@ -120,11 +195,16 @@ String _decodeCp1251(List<int> bytes) {
   return buffer.toString();
 }
 
-/// Кириллица в кодовой странице 866 (OEM): 0x80–0x9F — заглавные,
-/// 0xA0–0xBF — строчные.
+/// Кириллица в кодовой странице 866 (OEM):
+///
+/// - 0x80–0x9F — заглавные А–Я;
+/// - 0xA0–0xAF — строчные а–п;
+/// - 0xB0–0xDF — псевдографика;
+/// - 0xE0–0xEF — строчные р–я;
+/// - 0xF0 и дальше — Ё, ё и украинские Є, є, Ї, ї, Ў, ў.
 String _decodeCp866(List<int> bytes) {
-  const upper = 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'; // 0x80–0x9F
-  const lower = 'абвгдежзийклмнопрстуфхцчшщъыьэюя'; // 0xA0–0xBF
+  const upper = 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ';
+  const lower = 'абвгдежзийклмнопрстуфхцчшщъыьэюя';
 
   final buffer = StringBuffer();
   for (final byte in bytes) {
@@ -132,8 +212,13 @@ String _decodeCp866(List<int> bytes) {
       buffer.writeCharCode(byte);
     } else if (byte <= 0x9F) {
       buffer.writeCharCode(upper.codeUnitAt(byte - 0x80));
-    } else if (byte <= 0xBF) {
+    } else if (byte <= 0xAF) {
       buffer.writeCharCode(lower.codeUnitAt(byte - 0xA0));
+    } else if (byte <= 0xDF) {
+      // Псевдографика — оставляем как есть.
+      buffer.writeCharCode(byte);
+    } else if (byte <= 0xEF) {
+      buffer.writeCharCode(lower.codeUnitAt(byte - 0xE0 + 16));
     } else {
       switch (byte) {
         case 0xF0:
@@ -153,7 +238,7 @@ String _decodeCp866(List<int> bytes) {
         case 0xF7:
           buffer.writeCharCode(0x45E); // ў
         default:
-          // Псевдографика и прочее — оставляем как есть.
+          // Остальное — оставляем как есть.
           buffer.writeCharCode(byte);
       }
     }
@@ -164,7 +249,7 @@ String _decodeCp866(List<int> bytes) {
 /// Оценка правдоподобия разбора.
 ///
 /// Обычная кириллица — хорошо; кракозябры вида «РџСЂРЎ» (кириллица в
-/// неправильных позициях) и латиница с диакритикой («Êðåëàåòü») — плохо.
+/// неправильных позициях) и латиница с диакритикой («Êðåëàåòь») — плохо.
 int _score(String text) {
   var score = 0;
   for (final rune in text.runes) {

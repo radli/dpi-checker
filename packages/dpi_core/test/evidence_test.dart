@@ -549,25 +549,87 @@ void main() {
 
   group('Кодировки вывода', () {
     test('русский текст в CP866 читается как кириллица', () {
-      // «Привет» в кодовой странице 866 (консоль русской Windows).
-      const bytes = [0x8F, 0xB0, 0xA8, 0xA2, 0xA5, 0xB2];
-
-      expect(decodeConsoleOutput(bytes), 'Привет');
+      expect(decodeConsoleOutput(cp866('Привет')), 'Привет');
     });
 
     test('русский текст в CP1251 читается как кириллица', () {
-      // «Привет» в кодовой странице 1251 (системная, ANSI).
-      const bytes = [0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2];
+      expect(decodeConsoleOutput(cp1251('Привет')), 'Привет');
+    });
 
-      expect(decodeConsoleOutput(bytes), 'Привет');
+    test('буквы р–я в CP866 не превращаются в латиницу', () {
+      // В коде 866 кириллица лежит в 0x80–0x9F и 0xA0–0xAF, а буквы р–я — в
+      // 0xE0–0xEF. Если этот диапазон не разобрать, «пакеты» читается как
+      // «пакеâами».
+      expect(decodeConsoleOutput(cp866('пакеты')), 'пакеты');
+      expect(decodeConsoleOutput(cp866('число байт')), 'число байт');
+    });
+
+    test('одиночное слово в CP1251 не путается с CP866', () {
+      // «число» обе таблицы читают одинаково правдоподобно: различает их
+      // число гласных — «число» слово, а «чшср» нет.
+      expect(decodeConsoleOutput(cp1251('число')), 'число');
+    });
+
+    test('вывод ping с русской Windows читается целиком', () {
+      // Реальный вывод ping.exe из отчёта на Windows.
+      final bytes = cp866(
+        'Обмен пакетами с hdrezka.tv [104.21.82.106] с 32 байтами данных:\n'
+        'Ответ от 104.21.82.106: число байт=32 время=53мс TTL=46\n'
+        '\n'
+        'Статистика Ping для 104.21.82.106:\n'
+        '    Пакетов: отправлено = 4, получено = 4, потеряно = 0\n'
+        '    (0% потерь)\n'
+        'Приблизительное время приема-передачи в мс:\n'
+        '    Минимальное = 46мсек, Максимальное = 53 мсек, Среднее = 49 мсек',
+      );
+
+      expect(
+        decodeConsoleOutput(bytes),
+        'Обмен пакетами с hdrezka.tv [104.21.82.106] с 32 байтами данных:\n'
+        'Ответ от 104.21.82.106: число байт=32 время=53мс TTL=46\n'
+        '\n'
+        'Статистика Ping для 104.21.82.106:\n'
+        '    Пакетов: отправлено = 4, получено = 4, потеряно = 0\n'
+        '    (0% потерь)\n'
+        'Приблизительное время приема-передачи в мс:\n'
+        '    Минимальное = 46мсек, Максимальное = 53 мсек, Среднее = 49 мсек',
+      );
+    });
+
+    test('строка «Статистика Ping» из отчёта читается как есть', () {
+      // Байты из отчёта на Windows — как есть, без перекодировки.
+      const bytes = [
+        0x91, 0xE2, 0xA0, 0xE2, 0xA8, 0xE1, 0xE2, 0xA8, 0xAA, 0xA0, //
+        0x20, 0x50, 0x69, 0x6E, 0x67, 0x20,
+        0xA4, 0xAB, 0xEF, 0x20,
+        0x31, 0x30, 0x34, 0x2E, 0x32, 0x31, 0x2E, 0x38, 0x32, 0x2E, //
+        0x31, 0x30, 0x36, 0x3A,
+      ];
+
+      expect(
+        decodeConsoleOutput(bytes),
+        'Статистика Ping для 104.21.82.106:',
+      );
+    });
+
+    test('вывод nslookup: подписи в UTF-8, сообщение резолвера в CP866', () {
+      // Так выглядит вывод nslookup на русской Windows: собственные подписи
+      // утилиты — в UTF-8, а сообщение DNS-резолвера — в кодовой странице 866.
+      final bytes = [
+        ...utf8.encode('Имя:     hdrezka.tv\n'),
+        ...cp866('Не заслуживающий доверия ответ:'),
+      ];
+
+      expect(
+        decodeConsoleOutput(bytes),
+        'Имя:     hdrezka.tv\nНе заслуживающий доверия ответ:',
+      );
     });
 
     test('смешанный поток: подписи утилиты и имя из ответа DNS', () {
       // Так выглядит вывод nslookup на русской Windows: подписи утилиты — в
       // однобайтовой кодировке, а кириллическое имя из ответа DNS — в UTF-8.
-      const server = [0xD1, 0xE5, 0xF0, 0xE2, 0xE5, 0xF0]; // «Сервер»
-      final hello = utf8.encode('Привет');
-      final bytes = [...server, 0x20, ...hello];
+      final bytes = [...cp1251('Сервер'), 0x20, ...utf8.encode('Привет')];
 
       expect(decodeConsoleOutput(bytes), 'Сервер Привет');
     });
@@ -575,7 +637,7 @@ void main() {
     test('текст в CP866 не принимается за UTF-8', () {
       // Байты CP866 могут случайно оказаться похожи на UTF-8 — разбор не
       // должен на этом ошибаться.
-      const bytes = [0x91, 0xA5, 0xB0, 0xA2, 0xA5, 0xB0]; // «Сервер»
+      final bytes = cp866('Сервер');
 
       expect(decodeConsoleOutput(bytes), 'Сервер');
     });
@@ -595,4 +657,67 @@ void main() {
       expect(decodeConsoleOutput(const []), '');
     });
   });
+}
+
+/// Кодирует текст в кодовую страницу 866 (консоль русской Windows).
+///
+/// Таблица собрана по спецификации CP866 и живёт отдельно от таблицы в
+/// декодере — иначе тест сравнивал бы разбор с самим собой.
+List<int> cp866(String text) {
+  const upper = 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'; // 0x80–0x9F
+  const lowerFirst = 'абвгдежзийклмноп'; // 0xA0–0xAF
+  const lowerSecond = 'рстуфхцчшщъыьэюя'; // 0xE0–0xEF
+
+  final bytes = <int>[];
+  for (final rune in text.runes) {
+    if (rune < 0x80) {
+      bytes.add(rune);
+      continue;
+    }
+    final char = String.fromCharCode(rune);
+    final upperIndex = upper.indexOf(char);
+    if (upperIndex >= 0) {
+      bytes.add(0x80 + upperIndex);
+      continue;
+    }
+    final firstIndex = lowerFirst.indexOf(char);
+    if (firstIndex >= 0) {
+      bytes.add(0xA0 + firstIndex);
+      continue;
+    }
+    final secondIndex = lowerSecond.indexOf(char);
+    if (secondIndex >= 0) {
+      bytes.add(0xE0 + secondIndex);
+      continue;
+    }
+    throw ArgumentError('В кодовой странице 866 нет символа «$char»');
+  }
+  return bytes;
+}
+
+/// Кодирует текст в кодовую страницу 1251 (системная, ANSI).
+List<int> cp1251(String text) {
+  const upper = 'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'; // 0xC0–0xDF
+  const lower = 'абвгдежзийклмнопрстуфхцчшщъыьэюя'; // 0xE0–0xFF
+
+  final bytes = <int>[];
+  for (final rune in text.runes) {
+    if (rune < 0x80) {
+      bytes.add(rune);
+      continue;
+    }
+    final char = String.fromCharCode(rune);
+    final upperIndex = upper.indexOf(char);
+    if (upperIndex >= 0) {
+      bytes.add(0xC0 + upperIndex);
+      continue;
+    }
+    final lowerIndex = lower.indexOf(char);
+    if (lowerIndex >= 0) {
+      bytes.add(0xE0 + lowerIndex);
+      continue;
+    }
+    throw ArgumentError('В кодовой странице 1251 нет символа «$char»');
+  }
+  return bytes;
 }
