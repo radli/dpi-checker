@@ -315,6 +315,50 @@ void main() {
       expect(find.text('Данные для провайдера'), findsNothing);
     });
 
+    testWidgets('составной ввод в поле ФИО не сбрасывается пересборкой',
+        (tester) async {
+      await tester.pumpWidget(const _ApplicantHarness());
+
+      await tester.tap(find.widgetWithText(TextField, '[ФИО]'));
+      await tester.pump();
+
+      // Ввод через IME: значение с незавершённой композицией. Если форма
+      // пересобирается и заново присваивает текст в контроллер, композиция
+      // теряется и в поле попадает только одна буква.
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'И',
+          selection: TextSelection.collapsed(offset: 1),
+          composing: TextRange(start: 0, end: 1),
+        ),
+      );
+      await tester.pump();
+
+      final field = tester.widget<TextField>(
+        find.widgetWithText(TextField, '[ФИО]'),
+      );
+      expect(
+        field.controller!.value.composing.isValid,
+        isTrue,
+        reason: 'незавершённый ввод должен сохраняться',
+      );
+      expect(field.controller!.text, 'И');
+    });
+
+    testWidgets('введённые данные доходят до текста обращения', (tester) async {
+      await tester.pumpWidget(const _ApplicantHarness());
+
+      await tester.enterText(find.widgetWithText(TextField, '[ФИО]'), 'Иванов');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Иванов'), findsOneWidget);
+      expect(
+        find.textContaining('Иванов'),
+        findsWidgets,
+        reason: 'данные заявителя попадают в текст обращения',
+      );
+    });
+
     test('каталог выгрузки на настольной системе — «Загрузки»', () {
       final path = resolveExportDirectory(
         {'HOME': '/home/user'},
@@ -346,4 +390,59 @@ void main() {
       );
     });
   });
+}
+
+/// Форма заявителя, которая пересобирается при правке — как в приложении.
+class _ApplicantHarness extends StatefulWidget {
+  const _ApplicantHarness();
+
+  @override
+  State<_ApplicantHarness> createState() => _ApplicantHarnessState();
+}
+
+class _ApplicantHarnessState extends State<_ApplicantHarness> {
+  ApplicantDetails _applicant = const ApplicantDetails();
+
+  final _result = SiteCheckResult(
+    url: 'https://example.org/',
+    host: 'example.org',
+    checkedAt: DateTime(2026),
+    verdict: Verdict(
+      kind: BlockKind.sniBlocked,
+      confidence: 0.9,
+      summary: 'Признаки фильтрации по имени домена.',
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      home: StringsScope(
+        strings: const AppStrings(Locale('ru')),
+        child: Scaffold(
+          body: ListView(
+            children: [
+              EvidenceView(
+                host: 'example.org',
+                complaints: const ComplaintSetBuilder()
+                    .buildAll(result: _result, applicant: _applicant),
+                bundle: null,
+                ipInfo: null,
+                applicant: _applicant,
+                running: false,
+                collectingIpInfo: false,
+                unavailableHosts: const [],
+                onCollect: () {},
+                onCollectIpInfo: () {},
+                onApplicantChanged: (value) =>
+                    setState(() => _applicant = value),
+                onSaveReport: (_) {},
+                onCopy: (_) {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

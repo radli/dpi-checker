@@ -75,6 +75,12 @@ class _EvidenceViewState extends State<EvidenceView> {
   final _email = TextEditingController();
   final _provider = TextEditingController();
 
+  /// Значение, последним отправленное вверх.
+  ///
+  /// Нужно, чтобы отличить правку самой формы от внешнего изменения: в первом
+  /// случае контроллеры уже актуальны и трогать их нельзя.
+  ApplicantDetails? _pushed;
+
   @override
   void initState() {
     super.initState();
@@ -84,9 +90,14 @@ class _EvidenceViewState extends State<EvidenceView> {
   @override
   void didUpdateWidget(covariant EvidenceView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.applicant != widget.applicant) {
-      _fill(widget.applicant);
-    }
+    if (oldWidget.applicant == widget.applicant) return;
+
+    // Правка пришла из самой формы: контроллеры уже содержат этот текст.
+    // Присваивать им `text` заново нельзя — это сбрасывает позицию курсора и
+    // незавершённый ввод (IME), из-за чего в поле попадала только одна буква.
+    if (_pushed != null && _pushed == widget.applicant) return;
+
+    _fill(widget.applicant);
   }
 
   void _fill(ApplicantDetails value) {
@@ -98,15 +109,15 @@ class _EvidenceViewState extends State<EvidenceView> {
   }
 
   void _push() {
-    widget.onApplicantChanged(
-      ApplicantDetails(
-        fullName: _name.text.trim(),
-        postalAddress: _address.text.trim(),
-        phone: _phone.text.trim(),
-        email: _email.text.trim(),
-        providerName: _provider.text.trim(),
-      ),
+    final value = ApplicantDetails(
+      fullName: _name.text.trim(),
+      postalAddress: _address.text.trim(),
+      phone: _phone.text.trim(),
+      email: _email.text.trim(),
+      providerName: _provider.text.trim(),
     );
+    _pushed = value;
+    widget.onApplicantChanged(value);
   }
 
   @override

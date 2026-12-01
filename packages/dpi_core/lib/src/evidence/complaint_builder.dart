@@ -109,6 +109,25 @@ class ApplicantDetails {
 
   String providerOrPlaceholder() =>
       providerName.trim().isEmpty ? placeholderProvider : providerName.trim();
+
+  /// Сравнение по значениям.
+  ///
+  /// Форма заявителя пересобирается при каждом нажатии клавиши: без сравнения
+  /// по значениям любая пересборка выглядит как «данные изменились» и поля
+  /// заполняются заново, сбивая ввод.
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ApplicantDetails &&
+          fullName == other.fullName &&
+          postalAddress == other.postalAddress &&
+          phone == other.phone &&
+          email == other.email &&
+          providerName == other.providerName;
+
+  @override
+  int get hashCode =>
+      Object.hash(fullName, postalAddress, phone, email, providerName);
 }
 
 /// Собирает текст обращения по результату проверки и собранным уликам.
