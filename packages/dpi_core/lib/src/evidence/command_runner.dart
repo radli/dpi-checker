@@ -216,20 +216,26 @@ class EvidenceCommandBuilder {
 
     switch (platform) {
       case HostPlatform.windows:
+        // На Windows openssl обычно не установлен, зато с Windows 10 1803
+        // в системе есть curl.exe. Он умеет ровно то же: подключиться к
+        // нужному адресу, оставив в SNI настоящее имя. Флаг --connect-to
+        // подменяет адрес подключения, а имя в SNI берётся из URL.
         return DiagnosticCommand(
           tool: EvidenceTool.tls,
-          label: 'TLS/SNI (openssl, настоящее имя)',
-          executable: 'openssl',
+          label: 'TLS/SNI (curl, настоящее имя)',
+          executable: 'curl.exe',
           arguments: [
-            's_client',
-            '-connect',
-            '$target:443',
-            '-servername',
-            host,
+            '-sS',
+            '-v',
+            '--max-time',
+            '10',
+            '--connect-to',
+            '$host:443:$target:443',
+            'https://$host/',
           ],
-          note: 'На Windows openssl обычно не установлен. Установите Win64 '
-              'OpenSSL и добавьте её bin в PATH, либо выполните проверку '
-              'вручную.',
+          note: 'В выводе смотрите строку «subject:» и «issuer:». Сравните с '
+              'пробой с нейтральным SNI — разница означает фильтрацию по '
+              'имени домена.',
         );
       case HostPlatform.macos:
       case HostPlatform.linux:
@@ -274,6 +280,28 @@ class EvidenceCommandBuilder {
     final target = referenceAddress != null && referenceAddress.isNotEmpty
         ? referenceAddress
         : host;
+
+    if (platform == HostPlatform.windows) {
+      // У curl нет отдельного флага SNI, но есть --connect-to: имя из URL
+      // уходит в SNI, а подключение идёт к другому адресу. Поэтому
+      // нейтральное имя подключается к тому же адресу и уходит в SNI.
+      return DiagnosticCommand(
+        tool: EvidenceTool.tls,
+        label: 'TLS/SNI (curl, нейтральное имя)',
+        executable: 'curl.exe',
+        arguments: [
+          '-sS',
+          '-v',
+          '--max-time',
+          '10',
+          '--connect-to',
+          'example.com:443:$target:443',
+          'https://example.com/',
+        ],
+        note: 'Если рукопожатие с настоящим именем сорвалось, а с этим — '
+            'прошло, значит фильтруют по имени домена.',
+      );
+    }
 
     return DiagnosticCommand(
       tool: EvidenceTool.tls,
