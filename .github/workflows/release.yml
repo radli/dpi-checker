@@ -72,13 +72,20 @@ jobs:
       # Сертификат Developer ID обязателен, чтобы приложение открывалось без
       # диалога Gatekeeper («Apple не удалось подтвердить…»). Без секрета
       # сборка останется ad-hoc — macOS спросит подтверждение при запуске.
+      # Проверку секрета делаем внутри скрипта, а не в if: контекст secrets
+      # в условиях шага недоступен, и выражение вида
+      # `if: ${{ secrets.X != '' }}` делает весь workflow невалидным —
+      # GitHub роняет его на каждом пуше, не создавая ни одной джобы.
       - name: Импорт сертификата Developer ID
-        if: ${{ secrets.MACOS_CERTIFICATE != '' }}
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
         run: |
           set -euo pipefail
+          if [ -z "${MACOS_CERTIFICATE:-}" ]; then
+            echo "MACOS_CERTIFICATE не задан — собираем ad-hoc, без Developer ID."
+            exit 0
+          fi
           cert_path="$RUNNER_TEMP/developer-id.p12"
           keychain="$RUNNER_TEMP/dpi-checker.keychain-db"
           echo "$MACOS_CERTIFICATE" | base64 -D > "$cert_path"
@@ -86,7 +93,7 @@ jobs:
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p ci "$keychain"
           security import "$cert_path" -k "$keychain" \
-            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            -P "${MACOS_CERTIFICATE_PASSWORD:-}" -T /usr/bin/codesign
           # Без разбиения ключа на секции codesign не сможет им подписать.
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k ci "$keychain"

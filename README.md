@@ -368,6 +368,18 @@ MACOS_SIGNING_IDENTITY="Developer ID Application: Имя (TEAMID)" \
 Workflow `release.yml` сам импортирует сертификат, подписывает, нотарифицирует
 и только потом собирает DMG.
 
+### Проверка workflow-файлов
+
+```bash
+bash tool/lint_workflows.sh
+```
+
+Скрипт скачивает [actionlint](https://github.com/rhysd/actionlint) и проверяет
+`.github/workflows/*.yml`. Нужен потому, что GitHub сообщает об ошибке в
+workflow не как об упавшей джобе, а мгновенным падением всего прогона с нулём
+джоб — причину видно только в аннотации прогона. Тот же линтер запускается
+в `ci.yml` на каждом пуше.
+
 ---
 
 ## Возможные проблемы (Troubleshooting)
@@ -391,6 +403,7 @@ Workflow `release.yml` сам импортирует сертификат, по�
 | macOS: «… повреждён и не может быть открыт. Вы должны переместить его в Корзину» | Битная подпись бандла (чаще всего из-за того, что контейнер подписали раньше вложенных фреймворков). Пересоберите: `codesign --verify --deep --strict --verbose=2 <путь к .app>` покажет, что именно сломано |
 | macOS: приложение запускается, но все домены «не отвечают» | App Sandbox без `com.apple.security.network.client`: исходящие сокеты дают «Operation not permitted». Проверьте `app/macos/Runner/Release.entitlements` — для этого приложения песочница выключена намеренно (оно запускает ping/traceroute/dig/openssl/curl) |
 | macOS: `Could not find an option named "--codesign-identity"` | Таких флагов у `flutter build macos` нет. Подпись и нотаризация делаются скриптом `tool/macos_release.sh` |
+| CI: релизный прогон падает мгновенно, без единой джобы | «Invalid workflow file» — GitHub не смог распарсить workflow и отказался его запускать. Точное место и текст ошибки — в аннотации прогона (вкладка Annotations). Частая причина — контекст `secrets` в условии шага: он доступен в `run`/`env`/`with`, но **не** в `if`. Проверьте локально: `bash tool/lint_workflows.sh` |
 
 Локальные, машинно-специфичные настройки Gradle держите **вне репозитория** —
 в `~/.gradle/gradle.properties` или в файле `GRADLE_USER_HOME/gradle.properties`.

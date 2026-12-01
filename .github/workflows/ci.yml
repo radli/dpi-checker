@@ -10,6 +10,17 @@ env:
   FLUTTER_VERSION: '3.50.1'
 
 jobs:
+  workflow-lint:
+    name: Проверка workflow-файлов (actionlint)
+    # GitHub не показывает ошибку в workflow как «упавшую джобу»: он
+    # отказывается запускать файл целиком, и прогон падает мгновенно,
+    # с нулём джоб. Проверяем каждый пуш, а не только релизный тег.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: actionlint
+        run: bash tool/lint_workflows.sh
+
   core-tests:
     name: Тесты ядра (dart test)
     runs-on: ubuntu-latest
