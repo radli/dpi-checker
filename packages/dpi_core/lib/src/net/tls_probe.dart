@@ -11,6 +11,7 @@ import 'dart:math';
 
 import '../model/net_models.dart';
 import 'certificate.dart';
+import 'tls_hello.dart';
 
 /// Имена, которые используем как «контроль» и как «случайное» SNI.
 const _controlHost = 'example.com';
@@ -22,7 +23,11 @@ final _random = Random();
 /// [sniMode] задаёт, какое имя уходит в ClientHello:
 /// [SniMode.real] — настоящее имя хоста,
 /// [SniMode.random] — случайное имя (фильтр по настоящему имени его пропустит),
-/// [SniMode.none] — IP-адрес вместо имени (SNI не отправляется вовсе).
+/// [SniMode.none] — вовсе без имени (SNI не отправляется).
+///
+/// Про «без SNI» стоит сказать отдельно: `dart:io` не умеет не отправлять SNI —
+/// даже при `host: '93.184.216.34'` имя уходит в ClientHello. Поэтому эта
+/// проба собирает ClientHello вручную (см. `tls_hello.dart`).
 Future<TlsResult> probeTls(
   String ip,
   int port, {
@@ -30,6 +35,10 @@ Future<TlsResult> probeTls(
   SniMode sniMode = SniMode.real,
   Duration timeout = const Duration(seconds: 8),
 }) async {
+  if (sniMode == SniMode.none) {
+    return _probeWithoutSni(ip, port, host: host, timeout: timeout);
+  }
+
   final sw = Stopwatch()..start();
   Socket? raw;
   SecureSocket? secure;
@@ -43,7 +52,7 @@ Future<TlsResult> probeTls(
       sni = _randomHost();
       break;
     case SniMode.none:
-      sni = ip; // IP-литерал → SNI не отправляется
+      sni = null; // обработано выше
       break;
   }
 
@@ -62,7 +71,7 @@ Future<TlsResult> probeTls(
       host: host,
       sniMode: sniMode,
       success: true,
-      serverName: sniMode == SniMode.none ? null : sni,
+      serverName: sni,
       subject: peer?.subject,
       issuer: peer?.issuer,
       validFrom: peer?.startValidity,
@@ -76,7 +85,7 @@ Future<TlsResult> probeTls(
       host: host,
       sniMode: sniMode,
       success: false,
-      serverName: sniMode == SniMode.none ? null : sni,
+      serverName: sni,
       handshakeTime: sw.elapsed,
       error: e.message,
       errorKind: TlsErrorKind.handshakeFailed,
@@ -91,7 +100,7 @@ Future<TlsResult> probeTls(
       host: host,
       sniMode: sniMode,
       success: false,
-      serverName: sniMode == SniMode.none ? null : sni,
+      serverName: sni,
       handshakeTime: sw.elapsed,
       error: e.message,
       errorKind:
@@ -103,7 +112,7 @@ Future<TlsResult> probeTls(
       host: host,
       sniMode: sniMode,
       success: false,
-      serverName: sniMode == SniMode.none ? null : sni,
+      serverName: sni,
       handshakeTime: sw.elapsed,
       error: 'Таймаут рукопожатия ${timeout.inMilliseconds} мс',
       errorKind: TlsErrorKind.timeout,
@@ -114,7 +123,7 @@ Future<TlsResult> probeTls(
       host: host,
       sniMode: sniMode,
       success: false,
-      serverName: sniMode == SniMode.none ? null : sni,
+      serverName: sni,
       handshakeTime: sw.elapsed,
       error: '$e',
       errorKind: TlsErrorKind.unknown,
@@ -127,6 +136,34 @@ Future<TlsResult> probeTls(
       raw?.destroy();
     } catch (_) {}
   }
+}
+
+/// Проба без SNI: ClientHello собирается вручную и отправляется в сокет.
+///
+/// Рукопожатие не доводится до конца — нам нужен ответ сервера на сам
+/// ClientHello. Ответ (ServerHello или alert) означает, что путь до сервера
+/// открыт: имя в SNI не спровоцировало сброс.
+Future<TlsResult> _probeWithoutSni(
+  String ip,
+  int port, {
+  required String host,
+  required Duration timeout,
+}) async {
+  final result = await probeWithoutSni(ip, port, timeout: timeout);
+
+  return TlsResult(
+    host: host,
+    sniMode: SniMode.none,
+    success: result.serverResponded,
+    serverName: null,
+    handshakeTime: result.elapsed,
+    error: result.serverResponded ? null : result.summary,
+    errorKind: switch (result.answer) {
+      TlsHelloAnswer.reset => TlsErrorKind.connectionReset,
+      TlsHelloAnswer.timeout => TlsErrorKind.timeout,
+      _ => TlsErrorKind.handshakeFailed,
+    },
+  );
 }
 
 String _randomHost() {

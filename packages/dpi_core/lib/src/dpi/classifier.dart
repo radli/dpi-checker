@@ -261,7 +261,7 @@ class DpiClassifier {
             evidence: [
               'SNI = настоящий домен: ${_tlsDesc(realError)}',
               if (randomOk) 'SNI = случайный домен: рукопожатие прошло',
-              if (noneOk) 'Без SNI: рукопожатие прошло',
+              if (noneOk) 'Без SNI: сервер ответил на ClientHello без имени',
               'TCP до ${tcpResults.map((r) => r.host).join(', ')}: соединение установлено',
             ],
             confidence: 0.85,
@@ -279,7 +279,7 @@ class DpiClassifier {
             evidence: [
               'SNI = настоящий домен: ${_tlsDesc(realError)}',
               if (randomOk) 'SNI = случайный домен: рукопожатие прошло',
-              if (noneOk) 'Без SNI: рукопожатие прошло',
+              if (noneOk) 'Без SNI: сервер ответил на ClientHello без имени',
             ],
             confidence: 0.6,
             severity: FindingSeverity.critical,

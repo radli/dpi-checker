@@ -25,5 +25,6 @@ export 'src/model/verdict.dart';
 export 'src/net/certificate.dart';
 export 'src/net/http_probe.dart';
 export 'src/net/tcp_probe.dart';
+export 'src/net/tls_hello.dart';
 export 'src/net/tls_probe.dart';
 export 'src/site_checker.dart';

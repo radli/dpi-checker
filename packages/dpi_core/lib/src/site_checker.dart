@@ -253,29 +253,33 @@ class SiteChecker {
     }
 
     // Дифференциальные пробы: если настоящее имя не прошло — проверяем,
-    // пропустит ли фильтр подменённое имя или handshake без SNI.
+    // пропустит ли фильтр подменённое имя или handshake вовсе без имени.
+    //
+    // Обе пробы выполняются всегда: «случайное имя» показывает, что фильтр
+    // смотрит на конкретное доменное имя, а «без имени» — что соединение
+    // в принципе проходит. Вместе они и есть доказательство фильтрации по
+    // имени, а не по адресу.
     final realOk = tlsResults.any((r) => r.success);
     if (!realOk && connected.isNotEmpty) {
       final ip = connected.first.host;
-      final random = await probeTls(
-        ip,
-        port,
-        host: host,
-        sniMode: SniMode.random,
-        timeout: options.tlsTimeout,
+      tlsResults.add(
+        await probeTls(
+          ip,
+          port,
+          host: host,
+          sniMode: SniMode.random,
+          timeout: options.tlsTimeout,
+        ),
       );
-      tlsResults.add(random);
-      if (!random.success) {
-        tlsResults.add(
-          await probeTls(
-            ip,
-            port,
-            host: host,
-            sniMode: SniMode.none,
-            timeout: options.tlsTimeout,
-          ),
-        );
-      }
+      tlsResults.add(
+        await probeTls(
+          ip,
+          port,
+          host: host,
+          sniMode: SniMode.none,
+          timeout: options.tlsTimeout,
+        ),
+      );
     }
     tlsWatch.stop();
 

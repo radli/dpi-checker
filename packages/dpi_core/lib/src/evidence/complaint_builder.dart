@@ -297,7 +297,7 @@ class ComplaintBuilder {
         final mode = switch (t.sniMode) {
           SniMode.real => 'с настоящим именем домена',
           SniMode.random => 'со случайным именем',
-          SniMode.none => 'без имени (по адресу)',
+          SniMode.none => 'без имени (в ClientHello SNI отсутствует)',
         };
         buffer.writeln(
           '- Рукопожатие $mode: '
