@@ -258,13 +258,20 @@ DpiCheckResult   → verdict, confidence, findings[] (type, evidence, weight), c
 CI (GitHub Actions), матрица:
 
 - `windows-latest` → `flutter build windows` (MSVC, ZIP + Inno/NSIS-инсталлятор)
-- `macos-14` (arm64) → `flutter build macos` (подпись + notarization, отдельно ручным
-  шагом, т.к. нужен Apple ID)
+- `macos-15` (arm64) → `flutter build macos` + скрипт `tool/macos_release.sh`
+  (подпись Developer ID → нотаризация → stapler → DMG с симлинком на /Applications)
 - `ubuntu` → `flutter build apk --release` + `bundle` (AAB) с keychain-секретами
 - Отдельно: `flutter test` в `packages/dpi_core` на всех ОС
 
-Подпись: Android keystore в secrets, macOS — нотизация отдельным шагом, Windows — подпись
-опциональна.
+Подпись: Android keystore в secrets; macOS — Developer ID + нотаризация (нужен
+Apple Developer Program, иначе сборка остаётся ad-hoc и macOS спросит
+подтверждение при запуске); Windows — подпись опциональна.
+
+Песочница macOS в release-сборке выключена намеренно: приложение запускает
+системные утилиты (ping/traceroute/dig/openssl/curl) и опрашивает DNS по UDP,
+а в песочнице исходящие сокеты без `com.apple.security.network.client` дают
+«Operation not permitted». Сборка распространяется через GitHub Releases,
+а не через Mac App Store, где песочница обязательна.
 
 ---
 

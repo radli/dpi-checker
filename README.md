@@ -315,7 +315,7 @@ flutter build windows --release    # Windows → build/windows/x64/runner/Releas
 ```
 
 Windows собирается только на Windows или в CI (`windows-latest`), macOS — на macOS или
-`macos-14`.
+`macos-15`.
 
 ### Подпись
 
@@ -327,16 +327,46 @@ export ANDROID_KEY_ALIAS=upload
 export ANDROID_KEY_PASSWORD=…
 flutter build apk --release
 
-# macOS — notarization
-flutter build macos --release \
-  --codesign-identity "Developer ID Application: …" \
-  --notarization-key-profile profiles/notarization.json
+# macOS — подпись Developer ID, нотаризация и упаковка DMG.
+# У flutter build macos нет флагов --codesign-identity и
+# --notarization-key-profile: нотаризация делается отдельным скриптом.
+cd app && flutter build macos --release && cd ..
+MACOS_SIGNING_IDENTITY="Developer ID Application: Имя (TEAMID)" \
+  bash tool/macos_release.sh
 ```
+
+Скрипт `tool/macos_release.sh` делает всё по порядку, как требует Apple:
+
+1. подписывает приложение **изнутри наружу** (фреймворки → сам `.app`) — иначе
+   подпись контейнера затирает подпись вложенных фреймворков;
+2. отправляет приложение в `notarytool` и прибивает тикет (`xcrun stapler staple`) —
+   без тикета приложение не запустится у пользователя без интернета;
+3. собирает DMG, внутри которого `.app` и симлинк `Applications → /Applications`
+   (перетащить приложение в «Программы», а не искать папку вручную);
+4. подписывает и нотаризует сам DMG.
+
+Без `MACOS_SIGNING_IDENTITY` скрипт сделает **ad-hoc**-сборку: приложение запустится,
+но macOS спросит подтверждение при первом запуске (см. «Возможные проблемы»).
+
+Для нотаризации нужны credentials — один из двух вариантов:
+
+| Способ | Переменные окружения |
+|---|---|
+| Ключ App Store Connect (`.p8`) | `MACOS_P8_PATH`, `MACOS_KEY_ID`, `MACOS_ISSUER_ID` |
+| Профиль в связке ключей | `MACOS_NOTARY_PROFILE` — создаётся через `xcrun notarytool store-credentials` |
+
+Сертификат Developer ID Application покупается вместе с Apple Developer Program
+(~$99/год). Без него сборка остаётся ad-hoc, и macOS покажет Gatekeeper-предупреждение.
 
 Секреты в GitHub Actions задаются через **Settings → Secrets and variables → Actions**:
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
 `ANDROID_KEY_PASSWORD`, `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`,
 `P8_KEY`, `P8_KEY_ID`, `P8_KEY_ISSUER_ID`.
+
+`MACOS_CERTIFICATE` — это base64 от `.p12` с сертификатом Developer ID Application
+(на macOS: `base64 -i cert.p12 > cert.b64`), `P8_KEY` — base64 от файла `.p8`.
+Workflow `release.yml` сам импортирует сертификат, подписывает, нотарифицирует
+и только потом собирает DMG.
 
 ---
 
@@ -357,6 +387,10 @@ flutter build macos --release \
 | CI: `Compress-Archive` падает при упаковке | Не создан каталог назначения. Перед `Compress-Archive` выполните `New-Item -ItemType Directory -Force` |
 | Приложение на Android пишет «Блокировка DNS», хотя сайт открывается | Проверьте, что в `app/android/app/src/main/AndroidManifest.xml` есть `<uses-permission android:name="android.permission.INTERNET"/>`: без него release-сборка вообще не ходит в сеть, а любой DNS-запрос выглядит как «домен не резолвится». Flutter добавляет разрешение только в debug- и profile-манифесты |
 | «Не удалось определить»: локальный DNS не отвечает | На Android проверьте Private DNS (DoT): если включён и указывает на заблокированный сервер, резолвинг не работает вообще. Также проверьте VPN — ему нужен собственный DNS |
+| macOS: «Apple не удалось подтвердить, что файл … не содержит вредоносного ПО» и в диалоге только «Удалить» | Gatekeeper: приложение не подписано Developer ID и не нотарифицировано. Для уже скачанной копии снимите карантин — `xattr -dr com.apple.quarantine /Applications/dpi_checker.app` — либо разрешите запуск через Системные настройки → Конфиденциальность и безопасность → «Открыть всё равно». Чтобы предупреждения не было вовсе, собирайте через `tool/macos_release.sh` с Developer ID (раздел «Подпись») |
+| macOS: «… повреждён и не может быть открыт. Вы должны переместить его в Корзину» | Битная подпись бандла (чаще всего из-за того, что контейнер подписали раньше вложенных фреймворков). Пересоберите: `codesign --verify --deep --strict --verbose=2 <путь к .app>` покажет, что именно сломано |
+| macOS: приложение запускается, но все домены «не отвечают» | App Sandbox без `com.apple.security.network.client`: исходящие сокеты дают «Operation not permitted». Проверьте `app/macos/Runner/Release.entitlements` — для этого приложения песочница выключена намеренно (оно запускает ping/traceroute/dig/openssl/curl) |
+| macOS: `Could not find an option named "--codesign-identity"` | Таких флагов у `flutter build macos` нет. Подпись и нотаризация делаются скриптом `tool/macos_release.sh` |
 
 Локальные, машинно-специфичные настройки Gradle держите **вне репозитория** —
 в `~/.gradle/gradle.properties` или в файле `GRADLE_USER_HOME/gradle.properties`.
@@ -410,9 +444,12 @@ Workflow `release.yml` соберёт APK, AAB, macOS (DMG) и Windows (ZIP) и 
 к релизу с автосгенерированными release notes. Артефакты можно раздавать через
 **Releases → Assets**, без Google Play.
 
-Сборка релизных артефактов идёт **без подписи** — файлы придётся ставить с
-предупреждением SmartScreen/Gatekeeper. Для подписанных сборок добавьте в
-`release.yml` шаги с секретами из раздела «Подпись» выше.
+macOS-сборка в `release.yml` подписывается и нотарифицируется, если в секретах
+заданы `MACOS_CERTIFICATE`, `MACOS_SIGNING_IDENTITY` и ключ нотаризации — тогда
+пользователь открывает DMG без предупреждений Gatekeeper. Без этих секретов
+сборка остаётся ad-hoc: приложение запустится, но macOS попросит подтверждение
+(см. «Возможные проблемы»). Android-сборка без подписи идёт с предупреждением
+SmartScreen — для Google Play ключ загрузителя обязателен.
 
 ### 4. Темы, баги, вики
 

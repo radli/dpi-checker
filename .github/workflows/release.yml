@@ -69,19 +69,44 @@ jobs:
       - name: Сборка macOS
         working-directory: app
         run: flutter build macos --release
-      - name: Упаковка в DMG
-        working-directory: app
+      # Сертификат Developer ID обязателен, чтобы приложение открывалось без
+      # диалога Gatekeeper («Apple не удалось подтвердить…»). Без секрета
+      # сборка останется ad-hoc — macOS спросит подтверждение при запуске.
+      - name: Импорт сертификата Developer ID
+        if: ${{ secrets.MACOS_CERTIFICATE != '' }}
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
         run: |
           set -euo pipefail
-          mkdir -p release
-          app_bundle="$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -1)"
-          if [ -z "$app_bundle" ]; then
-            echo "Сборка macOS не найдена в build/macos/Build/Products/Release" >&2
-            exit 1
+          cert_path="$RUNNER_TEMP/developer-id.p12"
+          keychain="$RUNNER_TEMP/dpi-checker.keychain-db"
+          echo "$MACOS_CERTIFICATE" | base64 -D > "$cert_path"
+          security create-keychain -p ci "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p ci "$keychain"
+          security import "$cert_path" -k "$keychain" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          # Без разбиения ключа на секции codesign не сможет им подписать.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k ci "$keychain"
+          security list-keychains -d user -s "$keychain"
+          rm -f "$cert_path"
+      # Подпись → нотаризация → stapler → DMG с симлинком на /Applications.
+      # Скрипт общий с локальным запуском: логика не дублируется.
+      - name: Подпись, нотаризация и упаковка DMG
+        env:
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          P8_KEY: ${{ secrets.P8_KEY }}
+          MACOS_KEY_ID: ${{ secrets.P8_KEY_ID }}
+          MACOS_ISSUER_ID: ${{ secrets.P8_KEY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          if [ -n "${P8_KEY:-}" ]; then
+            echo "$P8_KEY" | base64 -D > "$RUNNER_TEMP/AuthKey.p8"
+            export MACOS_P8_PATH="$RUNNER_TEMP/AuthKey.p8"
           fi
-          hdiutil create -volname "DPI Checker" \
-            -srcfolder "$app_bundle" \
-            -ov -format UDZO release/dpi-checker-macos.dmg
+          bash tool/macos_release.sh
       - uses: actions/upload-artifact@v7
         with:
           name: dpi-checker-macos

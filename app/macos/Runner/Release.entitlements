@@ -2,7 +2,29 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!--
+		App Sandbox выключен намеренно.
+
+		Приложение — измеритель: оно опрашивает DNS по UDP на произвольные
+		резолверы, поднимает TCP/TLS-соединения к проверяемым доменам,
+		запускает системные утилиты (ping, traceroute, dig, openssl, curl)
+		для сбора улик и читает состояние системы. Песочница macOS режет
+		именно это: без com.apple.security.network.client исходящие сокеты
+		дают "Operation not permitted", а запуск сторонних утилит и работа
+		с файлами требуют отдельных исключений.
+
+		Сборка распространяется через GitHub Releases, а не через Mac App
+		Store, поэтому песочница там не обязательна. Flutter отключает её
+		так же в CI-сборках (build_macos.dart: _createDisabledSandboxEntitlementFile).
+
+		Ключи сети оставлены: если песочницу включат обратно, сеть продолжит
+		работать без дополнительных правок.
+	-->
 	<key>com.apple.security.app-sandbox</key>
+	<false/>
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.security.network.server</key>
 	<true/>
 </dict>
 </plist>
