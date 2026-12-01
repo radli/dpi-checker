@@ -46,6 +46,16 @@ enum ComplaintTarget {
   /// Дополнительный контакт или ссылка.
   final String? secondaryContact;
 
+  /// Почтовый адрес адресата, если он указан.
+  ///
+  /// У Роскомнадзора вместо почты ссылка на приёмную, у провайдера связи
+  /// контакта нет вовсе — для них ссылку `mailto:` собрать не из чего.
+  String? get emailAddress {
+    final contact = primaryContact;
+    if (contact == null || !contact.contains('@')) return null;
+    return contact;
+  }
+
   /// Готовый текст с контактами адресата.
   String get contactLine {
     final parts = [

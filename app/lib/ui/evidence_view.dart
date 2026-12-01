@@ -487,6 +487,9 @@ class _ComplaintTile extends StatelessWidget {
     final s = AppStrings.of(context);
 
     final contact = target.contactLine;
+    // Ссылка `mailto:` бывает только у адресатов с почтовым адресом: у
+    // Роскомнадзора вместо почты приёмная, у провайдера связи контакта нет.
+    final mailAddress = target.emailAddress;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -530,14 +533,16 @@ class _ComplaintTile extends StatelessWidget {
                 icon: const Icon(Icons.copy, size: 16),
                 label: Text(s.copy),
               ),
-              const SizedBox(width: 8),
-              TextButton.icon(
-                onPressed: text.isEmpty
-                    ? null
-                    : () => onCopy(_mailtoLink(target, text)),
-                icon: const Icon(Icons.link, size: 16),
-                label: Text(s.evidenceMailLink),
-              ),
+              if (mailAddress != null) ...[
+                const SizedBox(width: 8),
+                TextButton.icon(
+                  onPressed: text.isEmpty
+                      ? null
+                      : () => onCopy(_mailtoLink(mailAddress, text)),
+                  icon: const Icon(Icons.link, size: 16),
+                  label: Text(s.evidenceMailLink),
+                ),
+              ],
             ],
           ),
         ],
@@ -550,12 +555,7 @@ class _ComplaintTile extends StatelessWidget {
   /// Открыть почтовое приложение из приложения нельзя без дополнительных
   /// зависимостей, поэтому даём готовую ссылку: её вставляют в адресную
   /// строку почтовой программы или отправляют как обычную ссылку.
-  String _mailtoLink(ComplaintTarget target, String text) {
-    final address = target.primaryContact;
-    if (address == null || !address.contains('@')) {
-      // У Роскомнадзора и провайдера нет почтового адреса — ссылка не нужна.
-      return text;
-    }
+  String _mailtoLink(String address, String text) {
     final subject = Uri.encodeComponent(
       'Обращение о признаках фильтрации доступа к интернет-ресурсу',
     );
